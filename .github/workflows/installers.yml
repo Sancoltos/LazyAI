@@ -43,7 +43,7 @@ jobs:
 
       - name: Check the packaged engine starts
         run: |
-          server=$(find release -type f -path '*esources/engine/llama-server*' | head -n 1)
+          server=$(find release -type f \( -path '*esources/engine/llama-server' -o -path '*esources/engine/llama-server.exe' \) | head -n 1)
           "$server" --version
 
       - name: Check the Mac signature

@@ -10,7 +10,8 @@ export default defineConfig({
     minify: false,
     lib: { entry: { main: 'electron/main.ts', preload: 'electron/preload.ts' }, formats: ['cjs'] },
     rollupOptions: {
-      external: ['electron', /^node:/, ...builtinModules],
+      // The database library loads a compiled file from its own folder, so it can't be bundled.
+      external: ['electron', 'better-sqlite3-multiple-ciphers', /^node:/, ...builtinModules],
       output: { entryFileNames: '[name].cjs' },
     },
   },

@@ -6,13 +6,33 @@ export type EngineStatus =
   | { state: 'ready'; model: string }
   | { state: 'failed'; model: string; message: string }
 
+export type FinishReason = 'finished' | 'stopped' | 'length'
+
 export type ChatEvent =
+  /** Always first. Tells a new chat what its id is. */
+  | { type: 'started'; chatId: number }
   | { type: 'text'; text: string }
   | { type: 'thinking'; text: string }
-  | { type: 'done'; reason: 'finished' | 'stopped' | 'length'; tokensPerSecond: number | null }
+  | { type: 'done'; reason: FinishReason; tokensPerSecond: number | null }
   | { type: 'error'; message: string }
 
 export type ChatMessage = { role: 'user' | 'assistant'; content: string }
+
+export type SavedMessage = ChatMessage & {
+  thinking: string
+  error: string
+  reason: FinishReason | null
+  /** Tokens per second. */
+  speed: number | null
+}
+
+export type ChatSummary = { id: number; title: string; updated: number }
+
+/** `chatId` is null for a new chat. `text` is null to answer the last question again. */
+export type SendRequest = { chatId: number | null; text: string | null; think: boolean }
+
+/** `problem` says why chats aren't being saved, or is null when they are. */
+export type StorageStatus = { problem: string | null; canReset: boolean }
 
 export type Hardware = {
   cpu: string
@@ -55,6 +75,14 @@ export type Bridge = {
   suggestions(): Promise<Suggestions>
   /** Opens a suggested model's page on Hugging Face in the user's browser. */
   openModelPage(id: string): Promise<void>
-  sendMessage(messages: ChatMessage[], think: boolean, onEvent: (event: ChatEvent) => void): Promise<void>
+  storageStatus(): Promise<StorageStatus>
+  /** Puts chats that can't be opened to one side and restarts with an empty list. */
+  resetStorage(): Promise<void>
+  chats(): Promise<ChatSummary[]>
+  openChat(id: number): Promise<SavedMessage[]>
+  renameChat(id: number, title: string): Promise<void>
+  deleteChat(id: number): Promise<void>
+  deleteAllChats(): Promise<void>
+  sendMessage(request: SendRequest, onEvent: (event: ChatEvent) => void): Promise<void>
   stopGeneration(): Promise<void>
 }

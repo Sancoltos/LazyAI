@@ -64,12 +64,12 @@ try {
   await ui.until(IDLE)
 
   // The model screen while chatting.
-  await ui.js(`document.querySelector('header .quiet').click()`)
+  await ui.js(`document.querySelector('header [title=Models]').click()`)
   check('the model list shows the one in use', await ui.until(`document.querySelector('.linked')?.innerText.includes('In use') && document.querySelectorAll('.cards li').length > 0`, 20_000))
   await ui.shot('7-models')
   await ui.key('Escape', 27)
   check('going back keeps the conversation', await ui.until(`!!document.querySelector('.reply')`, 2000))
-  await ui.js(`document.querySelector('header .quiet').click()`)
+  await ui.js(`document.querySelector('header [title=Models]').click()`)
   await ui.until(`!!document.querySelector('.linked')`)
   await ui.click('Remove')
   check('removing the model in use unloads it', await ui.until(`!!document.querySelector('.dot.none') && !document.querySelector('.linked')`, 8000))

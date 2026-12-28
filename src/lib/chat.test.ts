@@ -1,59 +1,85 @@
 import { beforeEach, expect, it, vi } from 'vitest'
-import type { ChatEvent } from './api'
+import type { ChatEvent, SendRequest } from './api'
+import { groupByDate } from './dates'
 
 const sendMessage = vi.fn()
 vi.mock('./api', () => ({ bridge: () => ({ sendMessage, stopGeneration: vi.fn() }) }))
 const { Chat } = await import('./chat.svelte')
 
 const answer = (...events: ChatEvent[]) =>
-  sendMessage.mockImplementationOnce(async (_m, _t, on: (e: ChatEvent) => void) => events.forEach(on))
+  sendMessage.mockImplementationOnce(async (_: SendRequest, on: (e: ChatEvent) => void) => events.forEach(on))
+const started: ChatEvent = { type: 'started', chatId: 7 }
 const done: ChatEvent = { type: 'done', reason: 'finished', tokensPerSecond: 50 }
 
 beforeEach(() => sendMessage.mockReset())
 
-it('collects a reply and sends the history with the next message', async () => {
-  const chat = new Chat(() => {})
-  answer({ type: 'thinking', text: 'hmm' }, { type: 'text', text: 'Hel' }, { type: 'text', text: 'lo' }, done)
+it('shows a reply and keeps using the same chat', async () => {
+  const onSaved = vi.fn()
+  const chat = new Chat(() => {}, onSaved)
+  answer(started, { type: 'thinking', text: 'hmm' }, { type: 'text', text: 'Hel' }, { type: 'text', text: 'lo' }, done)
   await chat.send('hi', false)
-  const reply = chat.messages[1] as InstanceType<typeof import('./chat.svelte').Reply>
-  expect(reply.blocks).toEqual(['<p>Hello</p>\n'])
-  expect(reply.thinking).toBe('hmm')
+  expect(chat.messages[1]).toMatchObject({ blocks: ['<p>Hello</p>\n'], thinking: 'hmm', note: '50 tokens/s' })
   expect(chat.busy).toBe(false)
+  expect(onSaved).toHaveBeenCalledOnce()
 
-  answer(done)
+  answer(started, done)
   await chat.send('again', true)
-  expect(sendMessage.mock.calls[1].slice(0, 2)).toEqual([
-    [
-      { role: 'user', content: 'hi' },
-      { role: 'assistant', content: 'Hello' },
-      { role: 'user', content: 'again' },
-    ],
-    true,
+  expect(sendMessage.mock.calls.map((c) => c[0])).toEqual([
+    { chatId: null, text: 'hi', think: false },
+    { chatId: 7, text: 'again', think: true },
   ])
 })
 
-it('keeps partial text on failure, and drops unanswered messages from the history', async () => {
-  const chat = new Chat(() => {})
-  answer({ type: 'text', text: 'Part' }, { type: 'error', message: 'lost' })
-  await chat.send('one', false)
-  expect(chat.messages[1]).toMatchObject({ content: 'Part', error: 'lost', active: false })
-
-  sendMessage.mockRejectedValueOnce('not ready')
-  await chat.send('two', false)
-  expect(chat.messages[3]).toMatchObject({ error: 'not ready', active: false })
-
-  answer(done)
-  await chat.send('three', false)
-  expect(sendMessage.mock.calls[2][0].map((m: { content: string }) => m.content)).toEqual(['one', 'Part', 'three'])
+it('asks the same question again after a failure', async () => {
+  const chat = new Chat()
+  answer(started, { type: 'text', text: 'Par' }, { type: 'error', message: 'crashed' })
+  await chat.send('question', false)
+  expect(chat.messages[1]).toMatchObject({ blocks: ['<p>Par</p>\n'], error: 'crashed', active: false })
+  answer(started, { type: 'text', text: 'Full answer' }, done)
+  await chat.retry(true)
+  expect(sendMessage.mock.calls[1][0]).toEqual({ chatId: 7, text: null, think: true })
+  expect(chat.messages).toHaveLength(2)
+  expect(chat.messages[1]).toMatchObject({ blocks: ['<p>Full answer</p>\n'], error: '' })
 })
 
-it('asks the same question again after a failure', async () => {
-  const chat = new Chat(() => {})
-  answer({ type: 'text', text: 'Par' }, { type: 'error', message: 'crashed' })
+it('sends the text again if the message never got as far as being saved', async () => {
+  const chat = new Chat()
+  sendMessage.mockRejectedValueOnce(new Error('x'))
   await chat.send('question', false)
-  answer({ type: 'text', text: 'Full answer' }, done)
-  await chat.retry(true)
-  expect(sendMessage.mock.calls[1].slice(0, 2)).toEqual([[{ role: 'user', content: 'question' }], true])
-  expect(chat.messages).toHaveLength(2)
-  expect(chat.messages[1]).toMatchObject({ content: 'Full answer', error: '' })
+  expect(chat.messages[1]).toMatchObject({ error: expect.stringContaining('went wrong'), active: false })
+  answer(started, done)
+  await chat.retry(false)
+  expect(sendMessage.mock.calls[1][0]).toEqual({ chatId: null, text: 'question', think: false })
+})
+
+it('shows saved chats as they were', () => {
+  const chat = new Chat()
+  const saved = { thinking: '', error: '', reason: null, speed: null }
+  chat.show(3, [
+    { ...saved, role: 'user', content: '**hi**' },
+    { ...saved, role: 'assistant', content: '**yo**', thinking: 't', reason: 'stopped' },
+    { ...saved, role: 'user', content: 'x' },
+    { ...saved, role: 'assistant', content: '', error: 'crashed' },
+  ])
+  expect(chat.busy).toBe(false)
+  expect(chat.messages).toMatchObject([
+    { content: '**hi**' },
+    { blocks: ['<p><strong>yo</strong></p>\n'], thinking: 't', note: 'Stopped' },
+    { content: 'x' },
+    { blocks: [], error: 'crashed' },
+  ])
+})
+
+it('groups chats by calendar day', () => {
+  const now = new Date(2026, 11, 27, 1, 0)
+  const at = (day: number, hour = 12) => new Date(2026, 11, day, hour).getTime()
+  const chats = [at(27, 0), at(26, 23), at(21), at(5), at(-60)].map((updated, id) => ({ id, title: '', updated }))
+  expect(groupByDate(chats, now).map((g) => [g.label, g.chats.map((c) => c.id)])).toEqual([
+    ['Today', [0]],
+    ['Yesterday', [1]],
+    ['Last 7 days', [2]],
+    ['Last 30 days', [3]],
+    ['Older', [4]],
+  ])
+  expect(groupByDate([])).toEqual([])
 })

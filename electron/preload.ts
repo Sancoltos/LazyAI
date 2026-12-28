@@ -19,10 +19,17 @@ const bridge: Bridge = {
   reloadModel: () => ipcRenderer.invoke('reload-model'),
   suggestions: () => ipcRenderer.invoke('suggestions'),
   openModelPage: (id) => ipcRenderer.invoke('open-model-page', id),
-  sendMessage: (messages, think, onEvent) => {
+  storageStatus: () => ipcRenderer.invoke('storage-status'),
+  resetStorage: () => ipcRenderer.invoke('reset-storage'),
+  chats: () => ipcRenderer.invoke('chats'),
+  openChat: (id) => ipcRenderer.invoke('open-chat', id),
+  renameChat: (id, title) => ipcRenderer.invoke('rename-chat', id, title),
+  deleteChat: (id) => ipcRenderer.invoke('delete-chat', id),
+  deleteAllChats: () => ipcRenderer.invoke('delete-all-chats'),
+  sendMessage: (request, onEvent) => {
     const id = ++nextId
     listeners.set(id, onEvent)
-    return ipcRenderer.invoke('send-message', id, messages, think)
+    return ipcRenderer.invoke('send-message', id, request)
   },
   stopGeneration: () => ipcRenderer.invoke('stop-generation'),
 }

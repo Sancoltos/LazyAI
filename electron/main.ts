@@ -1,13 +1,17 @@
+import { readFile } from 'node:fs/promises'
 import { join } from 'node:path'
-import { app, dialog, ipcMain, Menu, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { setTimeout as sleep } from 'node:timers/promises'
+import { app, dialog, ipcMain, Menu, safeStorage, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
 import { CATALOG, pageFor } from './catalog'
-import { streamReply } from './chat'
+import { Conversations } from './conversations'
 import { Engine } from './engine'
 import { checkModelFile } from './gguf'
 import { detectHardware } from './hardware'
 import { Library } from './library'
+import type { Store } from './store'
 import { suggest } from './suggest'
-import type { ChatEvent, ChatMessage } from './types'
+import type { ChatEvent, SendRequest, StorageStatus } from './types'
+import { openVault, setAside, type KeyStorage } from './vault'
 import { createWindow, isOwnPage, lockDownBrowser } from './window'
 
 app.setName('LazyAI')
@@ -15,15 +19,44 @@ app.setName('LazyAI')
 if (!app.isPackaged && process.env.LAZYAI_DATA) app.setPath('userData', process.env.LAZYAI_DATA)
 lockDownBrowser()
 
-let window: BrowserWindow | null = null
-/** Cancels the reply in progress. Replaced each time a new one starts. */
-let generation = new AbortController()
-
 const engineDir = join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'engine')
+const dataDir = app.getPath('userData')
+let window: BrowserWindow | null = null
 let gpu: Promise<number> | undefined
 const gpuMiB = () => (gpu ??= detectHardware(engineDir).then((h) => (h.gpu && !h.gpu.sharesRam ? h.gpu.memoryMiB : 0)))
 const engine = new Engine(engineDir, (status) => window?.webContents.send('engine-status', status), gpuMiB)
-const library = new Library(join(app.getPath('userData'), 'models.json'))
+
+// Set once the database is open, which happens before the window exists.
+let store: Store
+let storage: StorageStatus
+let library: Library
+let conversations: Conversations
+
+const keys: KeyStorage = {
+  // On Linux without a keyring, Electron would "protect" the key with a password that anyone can look up.
+  available: async () =>
+    (await safeStorage.isAsyncEncryptionAvailable()) &&
+    (process.platform !== 'linux' || safeStorage.getSelectedStorageBackend() !== 'basic_text'),
+  protect: (text) => safeStorage.encryptStringAsync(text),
+  unprotect: async (data) => (await safeStorage.decryptStringAsync(data)).result,
+  // On Windows the protection lives in Chromium's "Local State" file, first written about 10 seconds
+  // after launch. Mac and Linux keep it in the system's own store straight away.
+  settled: async () => {
+    if (process.platform !== 'win32') return
+    for (;;) {
+      const state = await readFile(join(dataDir, 'Local State'), 'utf8').catch(() => '')
+      if (state.includes('"encrypted_key"')) return
+      await sleep(500, undefined, { ref: false })
+    }
+  },
+}
+
+async function openStorage() {
+  ;({ store, status: storage } = await openVault(dataDir, keys))
+  library = new Library(store)
+  library.importOld(join(dataDir, 'models.json'))
+  conversations = new Conversations(store, () => engine.endpoint)
+}
 
 /** Like ipcMain.handle, but only answers our own page. */
 function handle(channel: string, action: (event: IpcMainInvokeEvent, ...args: any[]) => unknown) {
@@ -33,16 +66,9 @@ function handle(channel: string, action: (event: IpcMainInvokeEvent, ...args: an
   })
 }
 
-function isMessages(value: unknown): value is ChatMessage[] {
-  return (
-    Array.isArray(value) &&
-    value.every((m) => (m?.role === 'user' || m?.role === 'assistant') && typeof m.content === 'string')
-  )
-}
-
-function load(path: string) {
-  generation.abort()
-  return engine.load(path)
+async function load(path: string) {
+  await conversations.stop()
+  await engine.load(path)
 }
 
 function useModel(path: string) {
@@ -80,7 +106,7 @@ handle('forget-model', async (_, id: unknown) => {
   const inUse = path === library.current
   library.forget(path)
   if (inUse) {
-    generation.abort()
+    await conversations.stop()
     await engine.shutdown()
   }
 })
@@ -100,19 +126,49 @@ handle('open-model-page', async (_, id: unknown) => {
 
 handle('engine-status', () => engine.status)
 
-handle('send-message', async ({ sender }, id: unknown, messages: unknown, think: unknown) => {
-  if (typeof id !== 'number' || !isMessages(messages)) throw new Error('Bad request')
-  generation.abort()
-  const { signal } = (generation = new AbortController())
-  const emit = (event: ChatEvent) => {
-    if (!sender.isDestroyed()) sender.send('chat-event', id, event)
-  }
-  const endpoint = engine.endpoint
-  if (!endpoint) return emit({ type: 'error', message: 'The model isn’t ready yet.' })
-  await streamReply(endpoint, messages.map(({ role, content }) => ({ role, content })), think === true, signal, emit)
+handle('storage-status', () => storage)
+
+handle('reset-storage', async () => {
+  if (!storage.canReset) return
+  await conversations.stop()
+  const models = store.models()
+  store.close()
+  setAside(dataDir)
+  await openStorage()
+  for (const { path } of models.sort((a, b) => Number(a.current) - Number(b.current))) library.use(path)
 })
 
-handle('stop-generation', () => generation.abort())
+const isId = (value: unknown): value is number => Number.isSafeInteger(value)
+
+handle('chats', () => store.chats())
+
+handle('open-chat', (_, id: unknown) => (isId(id) ? store.messages(id).map(({ id: _, ...message }) => message) : []))
+
+handle('rename-chat', (_, id: unknown, title: unknown) => {
+  if (isId(id) && typeof title === 'string' && title.trim()) store.renameChat(id, title.trim().slice(0, 200))
+})
+
+handle('delete-chat', async (_, id: unknown) => {
+  if (!isId(id)) return
+  await conversations.stop(id)
+  store.deleteChat(id)
+})
+
+handle('delete-all-chats', async () => {
+  await conversations.stop()
+  store.deleteAllChats()
+})
+
+handle('send-message', async ({ sender }, id: unknown, request: SendRequest) => {
+  const { chatId, text, think } = request
+  if (!isId(id) || !(chatId === null || isId(chatId)) || !(text === null || (typeof text === 'string' && text.trim())))
+    throw new Error('Bad request')
+  await conversations.send({ chatId, text, think: think === true }, (event: ChatEvent) => {
+    if (!sender.isDestroyed()) sender.send('chat-event', id, event)
+  })
+})
+
+handle('stop-generation', () => conversations.stop())
 
 if (!app.requestSingleInstanceLock()) {
   app.quit()
@@ -126,17 +182,18 @@ if (!app.requestSingleInstanceLock()) {
     window = createWindow(join(__dirname, '..', 'ui'), join(__dirname, 'preload.cjs'))
     window.on('closed', () => {
       window = null
-      generation.abort()
+      void conversations.stop()
     })
   }
 
-  void app.whenReady().then(() => {
+  void app.whenReady().then(async () => {
     // Mac needs a menu for the standard shortcuts to work; elsewhere it's clutter.
     Menu.setApplicationMenu(
       process.platform === 'darwin'
         ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }])
         : null,
     )
+    await openStorage()
     // Development shortcut so tests can skip the file dialog.
     if (!app.isPackaged && process.env.LAZYAI_MODEL) library.use(process.env.LAZYAI_MODEL)
     if (library.current) void load(library.current)
@@ -146,13 +203,17 @@ if (!app.requestSingleInstanceLock()) {
 
   app.on('window-all-closed', () => app.quit())
 
-  let stopped = false
+  let finished = false
   app.on('will-quit', (e) => {
-    if (stopped) return
+    if (finished || !store) return
     e.preventDefault()
-    void engine.shutdown().finally(() => {
-      stopped = true
-      app.quit()
-    })
+    void conversations
+      .stop()
+      .then(() => engine.shutdown())
+      .finally(() => {
+        store.close()
+        finished = true
+        app.quit()
+      })
   })
 }

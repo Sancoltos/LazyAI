@@ -1,4 +1,4 @@
-import { bridge, type ChatEvent, type ChatMessage } from './api'
+import { bridge, type ChatEvent, type SavedMessage } from './api'
 import { MarkdownStream } from './markdown'
 
 export class UserMessage {
@@ -8,7 +8,6 @@ export class UserMessage {
 
 export class Reply {
   readonly role = 'assistant'
-  content = ''
   blocks = $state.raw<string[]>([])
   thinking = $state('')
   note = $state('')
@@ -22,8 +21,17 @@ export class Reply {
 
   constructor(private onDraw: () => void) {}
 
+  static saved(m: SavedMessage): Reply {
+    const reply = new Reply(() => {})
+    reply.#newText = m.content
+    reply.#newThinking = m.thinking
+    if (m.error) reply.#end({ type: 'error', message: m.error })
+    else reply.#end({ type: 'done', reason: m.reason ?? 'finished', tokensPerSecond: m.speed })
+    return reply
+  }
+
   handle(event: ChatEvent) {
-    if (!this.active) return
+    if (!this.active || event.type === 'started') return
     if (event.type === 'text') this.#newText += event.text
     else if (event.type === 'thinking') this.#newThinking += event.text
     else return this.#end(event)
@@ -38,7 +46,6 @@ export class Reply {
       this.#newThinking = ''
     }
     if (this.#newText) {
-      this.content += this.#newText
       this.#markdown.push(this.#newText)
       this.#newText = ''
       this.blocks = this.#markdown.blocks
@@ -47,7 +54,7 @@ export class Reply {
   }
 
   #end(event: Extract<ChatEvent, { type: 'done' | 'error' }>) {
-    cancelAnimationFrame(this.#frame)
+    if (this.#frame) cancelAnimationFrame(this.#frame)
     this.#draw()
     this.#markdown.finish()
     this.blocks = this.#markdown.blocks
@@ -60,47 +67,55 @@ export class Reply {
   }
 }
 
+/** One conversation on screen. The app keeps the real copy, so this only shows it. */
 export class Chat {
+  /** Null until the first message is sent. */
+  id = $state<number | null>(null)
   messages = $state.raw<(UserMessage | Reply)[]>([])
   busy = $derived.by(() => {
     const last = this.messages.at(-1)
     return last?.role === 'assistant' && last.active
   })
 
-  constructor(private onDraw: () => void) {}
+  constructor(
+    private onDraw: (chat: Chat) => void = () => {},
+    /** Called when the chat list needs refreshing. */
+    private onSaved: () => void = () => {},
+  ) {}
 
-  async send(text: string, think: boolean) {
-    // Skip failed exchanges that have no answer: some models reject two user turns in a row.
-    const history: ChatMessage[] = []
-    for (const m of this.messages) {
-      if (m.role === 'assistant' && !m.content) history.pop()
-      else history.push({ role: m.role, content: m.content })
-    }
-    history.push({ role: 'user', content: text })
+  show(id: number, saved: SavedMessage[]) {
+    this.id = id
+    this.messages = saved.map((m) => (m.role === 'user' ? new UserMessage(m.content) : Reply.saved(m)))
+  }
 
-    const reply = new Reply(this.onDraw)
-    this.messages = [...this.messages, new UserMessage(text), reply]
-    try {
-      await bridge().sendMessage(history, think, (e) => reply.handle(e))
-    } catch (e) {
-      reply.handle({ type: 'error', message: String(e) })
-    }
+  send(text: string, think: boolean) {
+    return this.#ask([...this.messages, new UserMessage(text)], text, think)
   }
 
   /** Asks the last question again in place of the reply that failed. */
   retry(think: boolean) {
     const [question, reply] = this.messages.slice(-2)
     if (question?.role !== 'user' || reply?.role !== 'assistant' || reply.active) return
-    this.messages = this.messages.slice(0, -2)
-    return this.send(question.content, think)
+    return this.#ask(this.messages.slice(0, -1), this.id === null ? question.content : null, think)
+  }
+
+  async #ask(before: (UserMessage | Reply)[], text: string | null, think: boolean) {
+    const reply = new Reply(() => this.onDraw(this))
+    this.messages = [...before, reply]
+    try {
+      await bridge().sendMessage({ chatId: this.id, text, think }, (event) => {
+        if (event.type === 'started') {
+          this.id = event.chatId
+          this.onSaved()
+        }
+        reply.handle(event)
+      })
+    } catch {
+      reply.handle({ type: 'error', message: 'Something went wrong while sending that message.' })
+    }
   }
 
   stop() {
     if (this.busy) void bridge().stopGeneration()
-  }
-
-  clear() {
-    this.stop()
-    this.messages = []
   }
 }

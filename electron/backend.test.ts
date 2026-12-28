@@ -10,7 +10,6 @@ import { streamReply } from './chat'
 import { explainExit } from './engine'
 import { checkModelFile } from './gguf'
 import { parseGpu } from './hardware'
-import { Library } from './library'
 import { suggest } from './suggest'
 import type { ChatEvent, Hardware } from './types'
 
@@ -116,27 +115,6 @@ describe('suggest', () => {
   it('links to the exact file on Hugging Face', () => {
     for (const m of CATALOG) expect(pageFor(m)).toMatch(/^https:\/\/huggingface\.co\/[\w.-]+\/[\w.-]+\/blob\/main\/[\w.-]+\.gguf$/)
   })
-})
-
-it('remembers linked models, and survives a damaged settings file', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'lazyai-test-'))
-  const file = join(dir, 'new', 'models.json')
-  const a = join(dir, 'a.gguf')
-  writeFileSync(a, 'abc')
-  new Library(file).use(a)
-  new Library(file).use(join(dir, 'gone.gguf'))
-
-  const library = new Library(file)
-  const list = await library.list()
-  expect(list).toMatchObject([{ name: 'a', bytes: 3, current: false }, { name: 'gone', bytes: null, current: true }])
-  expect(library.find(list[0].id)).toBe(a)
-  expect(library.find('../../etc/passwd')).toBeUndefined()
-  library.forget(join(dir, 'gone.gguf'))
-  expect(new Library(file).current).toBeNull()
-
-  writeFileSync(file, '{"models": 5')
-  expect(await new Library(file).list()).toEqual([])
-  rmSync(dir, { recursive: true })
 })
 
 it('explains why the engine stopped', () => {

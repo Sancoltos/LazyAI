@@ -4,6 +4,10 @@ import { writeFileSync } from 'node:fs'
 import { createRequire } from 'node:module'
 import { join } from 'node:path'
 
+// Chromium stops drawing a window that others cover completely. That's right for users, since it catches up
+// when uncovered, but tests need it to keep drawing wherever it is.
+const KEEP_DRAWING = '--disable-features=CalculateNativeWinOcclusion'
+
 const electron = createRequire(import.meta.url)('electron')
 export const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 export const IDLE = `!!document.querySelector('.reply') && !document.querySelector('.reply[aria-busy=true]')`
@@ -19,7 +23,7 @@ export function start({ port, data, model, args = [] }) {
   const env = { ...process.env, LAZYAI_DATA: data }
   delete env.LAZYAI_MODEL
   if (model) env.LAZYAI_MODEL = model
-  const app = spawn(electron, ['.', `--remote-debugging-port=${port}`, ...args], { env, stdio: ['ignore', 'ignore', 'inherit'] })
+  const app = spawn(electron, ['.', `--remote-debugging-port=${port}`, KEEP_DRAWING, ...args], { env, stdio: ['ignore', 'ignore', 'inherit'] })
   return { app, started: Date.now() }
 }
 

@@ -1,7 +1,8 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import { bridge, watchStatus, type EngineStatus } from './lib/api'
+  import { bridge, watchStatus, type ChatSummary, type EngineStatus, type StorageStatus } from './lib/api'
   import { Chat } from './lib/chat.svelte'
+  import ChatList from './lib/ChatList.svelte'
   import Models from './lib/Models.svelte'
 
   let engine = $state<EngineStatus>()
@@ -13,13 +14,53 @@
   // Follow new text unless the reader has scrolled up.
   let follow = true
 
-  const chat = new Chat(() => tick().then(toBottom))
+  let chats = $state<ChatSummary[]>([])
+  let storage = $state<StorageStatus>()
+  let sidebar = $state(innerWidth >= 760)
+  let chat = $state.raw(blank())
+  /** The chat being answered, which carries on when another one is opened. */
+  let running = $state.raw<Chat>()
   const ready = $derived(engine?.state === 'ready')
   const modelName = $derived(engine && engine.state !== 'none' ? engine.model.replace(/\.gguf$/i, '') : '')
   const firstRun = $derived(engine?.state === 'none' && !chat.messages.length)
   const showModels = $derived(choosing || firstRun)
 
-  onMount(() => void watchStatus((s) => (engine = s)))
+  onMount(() => {
+    void watchStatus((s) => (engine = s))
+    void bridge().storageStatus().then((s) => (storage = s))
+    void refresh()
+  })
+
+  function blank() {
+    return new Chat((drawn) => drawn === chat && tick().then(toBottom), refresh)
+  }
+
+  async function refresh() {
+    chats = await bridge().chats()
+  }
+
+  async function openChat(id: number) {
+    if (innerWidth < 760) sidebar = false
+    if (id !== chat.id) {
+      if (running?.busy && running.id === id) chat = running
+      else {
+        const opened = blank()
+        opened.show(id, await bridge().openChat(id))
+        chat = opened
+      }
+    }
+    await show(false)
+  }
+
+  function onDeleted(id: number | null) {
+    if (id === null || id === chat.id) chat = blank()
+  }
+
+  async function startFresh() {
+    await bridge().resetStorage()
+    storage = await bridge().storageStatus()
+    await refresh()
+  }
 
   $effect(() => {
     if (ready && !showModels) input?.focus()
@@ -46,14 +87,21 @@
     if (!text || !ready || chat.busy) return
     draft = ''
     follow = true
+    running = chat
     void chat.send(text, think)
     void tick().then(toBottom)
   }
 
   function newChat() {
-    chat.clear()
+    if (innerWidth < 760) sidebar = false
+    if (chat.messages.length) chat = blank()
     void show(false)
     input?.focus()
+  }
+
+  function retry() {
+    running = chat
+    void chat.retry(think)
   }
 
   function onKey(e: KeyboardEvent) {
@@ -80,17 +128,42 @@
 
 <svelte:window onkeydown={(e) => e.key === 'Escape' && onEscape()} />
 
+<div class="app">
+{#if sidebar}
+  <aside>
+    <ChatList
+      {chats}
+      currentId={showModels ? null : chat.id}
+      busyId={running?.busy ? running.id : null}
+      onOpen={openChat}
+      onNew={newChat}
+      onChanged={refresh}
+      {onDeleted}
+    />
+  </aside>
+{/if}
+<div class="page">
 <header>
+  <button class="quiet" onclick={() => (sidebar = !sidebar)} aria-expanded={sidebar}>{sidebar ? 'Hide chats' : 'Chats'}</button>
   <button class="quiet" onclick={() => show(!choosing)} disabled={firstRun} aria-expanded={showModels} title="Models">
     <span class="dot {engine?.state}"></span>
     <span class="name">{modelName || 'No model'}</span>
   </button>
   {#if choosing && !firstRun}
     <button class="quiet" onclick={() => show(false)}>Back to chat</button>
-  {:else}
+  {:else if !sidebar}
     <button class="quiet" onclick={newChat} disabled={!chat.messages.length}>New chat</button>
   {/if}
 </header>
+
+{#if storage?.problem}
+  <div class="banner" role="alert">
+    <span>{storage.problem}</span>
+    {#if storage.canReset}
+      <button class="plain" onclick={startFresh} title="Your locked chats are kept in a separate file, not deleted.">Start a new list</button>
+    {/if}
+  </div>
+{/if}
 
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <main bind:this={scroller} onscroll={onScroll} onclick={onClick}>
@@ -130,7 +203,7 @@
               <p class="error" role="alert">
                 {message.error}
                 {#if i === chat.messages.length - 1}
-                  <button class="plain" onclick={() => chat.retry(think)} disabled={!ready}>Try again</button>
+                  <button class="plain" onclick={retry} disabled={!ready}>Try again</button>
                 {/if}
               </p>
             {/if}
@@ -187,3 +260,5 @@
     <p class="notice">Replies come from the model you chose and may be wrong or inappropriate.</p>
   </footer>
 {/if}
+</div>
+</div>

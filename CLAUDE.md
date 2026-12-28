@@ -36,7 +36,8 @@ dark mode.
 ## Build order (stop after each step so the user can test)
 1. Chat with one model (done)
 2. Model picker, hardware detection, suggestions, error handling, crash recovery (done)
-3. Saved chat history, encrypted from the start (SQLCipher, key in the OS keychain).
+3. Saved chat history, encrypted from the start (SQLCipher, key in the OS keychain) (done,
+   except the icon).
    **At the end of step 3, ask the user for their icon picture** (they will point to a folder) and use it
    to replace the icons in `build/`, the window icon and the Electron default
 4. Memory across chats (SQLite full-text search first; embeddings only if that isn't good enough)
@@ -53,7 +54,7 @@ dark mode.
   measured 2026-12-27) that no setting, proxy or flag stopped. The same check on Electron finds nothing.
   The cost: a bigger download, and Chromium security fixes only arrive with our own releases, so keep
   Electron up to date.
-- No runtime npm dependencies: everything is bundled at build time and listed in devDependencies.
+- Everything except the database library is bundled at build time and listed in devDependencies.
 - The interface is served from `app://lazyai` with a CSP that blocks all network access. `electron/window.ts`
   also cancels every other request, denies navigation, pop-ups and permissions (except copying), turns off
   the spell checker (it can download dictionaries), points Chromium at a dead proxy, and keeps the browser
@@ -84,23 +85,34 @@ dark mode.
 - "Get it" opens the exact file's page, not the model's main page, because the main page has no obvious
   download button. The main process builds the address from the catalog; the interface only sends an id.
 - After a crash the engine restarts once. A second crash within a minute is reported instead.
-- Linked model paths are in `models.json` in the app's data folder, unencrypted. Move them into the
-  encrypted database in step 3.
+- Database: `better-sqlite3-multiple-ciphers` (MIT) in SQLCipher 4 format, with a random 256-bit key. Not
+  `@signalapp/sqlcipher`, which is AGPL. It's the one runtime dependency, because it has a compiled part.
+- The key is protected by Electron's `safeStorage` (async calls only; the sync ones go in Electron 46):
+  DPAPI on Windows, Keychain on Mac, a keyring on Linux. On Windows that keeps out other accounts, but not
+  other programs running as the same user.
+- On Windows, `safeStorage` depends on Chromium's `Local State` file, which first reaches the disk about 10
+  seconds after the first launch. Until then the key is `lazyai.key.new`, and a crash means a clean start.
+- `openVault` never deletes chats it can't open and never saves unencrypted. If there's no safe place for a
+  key, or the chats are locked, the app runs from memory and says so.
+- The main process owns conversations (`conversations.ts`) and saves replies every second. The interface only
+  shows them. One reply runs at a time; opening another chat doesn't stop it, sending another message does.
+- Database changes go in as a new entry in `MIGRATIONS`, never by editing an old one.
 - For step 5: set Electron fuses (RunAsNode, NODE_OPTIONS and inspect off, ASAR integrity on), and ship
   Electron's and Chromium's licence files.
 
 ## Layout
 - `electron/`: main process (`main`, `window`, `engine`, `chat`, `http`, `gguf`, `hardware`,
-  `catalog`, `suggest`, `library`), `preload`, shared `types`
+  `catalog`, `suggest`, `library`, `store`, `vault`, `conversations`), `preload`, shared `types`
 - `src/`: interface. `engine/`: downloaded llama.cpp (not in Git). `build/`: icons
 
 ## Commands
 - `npm install`, then `npm run engine`: set up (once)
 - `npm run app`: build and run
-- `npm test`: all tests. Set `LAZYAI_TEST_MODEL` to a small GGUF to include the real engine
+- `npm test`: all tests, run inside Electron's Node (the database crashes in Node older than 22.14). Set `LAZYAI_TEST_MODEL` to a small GGUF to include the real engine
 - `npm run check`: type check
-- `npm run build`, then either or both at once (Windows, about a minute, separate settings folder):
+- `npm run build`, then any or all at once (Windows, about a minute, separate settings folder):
   - `node scripts/check-app.mjs model.gguf`: chat, security and network connections
   - `node scripts/check-models.mjs model.gguf`: first run, model list, remembering, crash recovery
+  - `node scripts/check-history.mjs model.gguf`: saved chats, encryption on disk, crashes, a broken key
   - Run them after touching the window, engine or Electron version
 - `node scripts/check-catalog.mjs`: checks the model list against Hugging Face. Run before every release

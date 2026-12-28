@@ -39,7 +39,7 @@ dark mode.
 3. Saved chat history, encrypted from the start (SQLCipher, key in the OS keychain) (done).
    The user's own logo replaces the Electron icon (done)
 4. Memory across chats, with SQLite full-text search (done)
-5. Windows installer, licence notices, security check (done). Mac and Linux installers are not built or tested
+5. Windows installer, licence notices, security check (done). Mac (Apple Silicon) and Linux installers are built by `.github/workflows/installers.yml` but not tested by hand
 
 ## How to work
 - Windows first, but keep the code portable to Mac and Linux.

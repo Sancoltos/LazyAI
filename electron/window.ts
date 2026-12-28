@@ -58,6 +58,8 @@ export function resolveAsset(root: string, url: string): string | null {
   } catch {
     return null
   }
+  // A backslash separates folders only on Windows, and no file of ours has one.
+  if (path.includes('\\')) return null
   const file = normalize(join(root, path === '/' ? 'index.html' : path))
   return file.startsWith(root + sep) && extname(file) in TYPES ? file : null
 }

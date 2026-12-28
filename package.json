@@ -69,6 +69,31 @@
       "enableNodeCliInspectArguments": false,
       "enableEmbeddedAsarIntegrityValidation": true,
       "onlyLoadAppFromAsar": true
+    },
+    "mac": {
+      "target": [
+        {
+          "target": "dmg",
+          "arch": [
+            "arm64"
+          ]
+        }
+      ],
+      "icon": "build/icon.icns",
+      "identity": "-",
+      "hardenedRuntime": false,
+      "artifactName": "LazyAI-${version}-mac-${arch}.${ext}"
+    },
+    "linux": {
+      "target": [
+        "AppImage",
+        "deb"
+      ],
+      "icon": "build/icon.png",
+      "category": "Utility",
+      "maintainer": "Sancoltos <Sancoltos@users.noreply.github.com>",
+      "artifactName": "LazyAI-${version}-linux-${arch}.${ext}"
     }
-  }
+  },
+  "homepage": "https://github.com/Sancoltos/LazyAI"
 }

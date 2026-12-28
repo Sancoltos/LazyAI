@@ -8,6 +8,7 @@
     "build": "vite build --logLevel warn && vite build --logLevel warn --config vite.electron.config.ts",
     "check": "svelte-check --tsconfig ./tsconfig.json",
     "test": "node scripts/test.mjs",
+    "icons": "electron scripts/make-icons.cjs",
     "engine": "node scripts/fetch-engine.mjs"
   },
   "devDependencies": {

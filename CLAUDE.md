@@ -36,10 +36,8 @@ dark mode.
 ## Build order (stop after each step so the user can test)
 1. Chat with one model (done)
 2. Model picker, hardware detection, suggestions, error handling, crash recovery (done)
-3. Saved chat history, encrypted from the start (SQLCipher, key in the OS keychain) (done,
-   except the icon).
-   **At the end of step 3, ask the user for their icon picture** (they will point to a folder) and use it
-   to replace the icons in `build/`, the window icon and the Electron default
+3. Saved chat history, encrypted from the start (SQLCipher, key in the OS keychain) (done).
+   The user's own logo replaces the Electron icon (done)
 4. Memory across chats (SQLite full-text search first; embeddings only if that isn't good enough)
 5. Installers, licence notices (llama.cpp MIT, LLVM OpenMP), security check
 
@@ -103,7 +101,9 @@ dark mode.
 ## Layout
 - `electron/`: main process (`main`, `window`, `engine`, `chat`, `http`, `gguf`, `hardware`,
   `catalog`, `suggest`, `library`, `store`, `vault`, `conversations`), `preload`, shared `types`
-- `src/`: interface. `engine/`: downloaded llama.cpp (not in Git). `build/`: icons
+- `src/`: interface. `engine/`: downloaded llama.cpp (not in Git). `design/logo.png`: the user's logo.
+  `build/`: icons made from it by `npm run icons`, on a light tile because the navy half vanishes on a dark
+  taskbar
 
 ## Commands
 - `npm install`, then `npm run engine`: set up (once)

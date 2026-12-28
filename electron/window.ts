@@ -89,6 +89,7 @@ export function createWindow(root: string, preload: string): BrowserWindow {
 
   const window = new BrowserWindow({
     title: 'LazyAI',
+    icon: join(__dirname, process.platform === 'win32' ? 'icon.ico' : 'icon.png'),
     width: 1000,
     height: 760,
     minWidth: 480,

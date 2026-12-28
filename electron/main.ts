@@ -15,6 +15,8 @@ import { openVault, setAside, type KeyStorage } from './vault'
 import { createWindow, isOwnPage, lockDownBrowser } from './window'
 
 app.setName('LazyAI')
+// Gives LazyAI its own place on the Windows taskbar rather than sharing Electron's.
+app.setAppUserModelId('app.lazyai.desktop')
 // Lets tests run beside a real copy without touching its settings.
 if (!app.isPackaged && process.env.LAZYAI_DATA) app.setPath('userData', process.env.LAZYAI_DATA)
 lockDownBrowser()

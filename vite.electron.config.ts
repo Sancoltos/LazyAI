@@ -3,7 +3,8 @@ import { defineConfig } from 'vite'
 
 // The main process and the preload bridge. Sandboxed preload scripts must be CommonJS.
 export default defineConfig({
-  publicDir: false,
+  // Copies the icons beside the main process, for the window and taskbar.
+  publicDir: 'build',
   build: {
     outDir: 'dist/electron',
     target: 'node24',

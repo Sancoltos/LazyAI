@@ -88,8 +88,8 @@ header .quiet { display: flex; align-items: center; gap: 8px; min-width: 0; whit
 .reply { overflow-wrap: anywhere; }
 .note { margin: 10px 0 0; font-size: 12px; color: var(--muted); }
 .error { margin: 10px 0 0; color: var(--accent); }
-.failed { margin-top: 28px; padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); }
-.failed p { margin: 0 0 14px; }
+.problem { margin-top: 28px; padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); }
+.problem p { margin: 0 0 14px; }
 
 details { margin-bottom: 14px; color: var(--muted); font-size: 13px; }
 summary { width: fit-content; cursor: pointer; }

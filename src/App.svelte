@@ -122,7 +122,7 @@
     {/each}
 
     {#if engine.state === 'failed'}
-      <div class="failed" role="alert">
+      <div class="problem" role="alert">
         <p>{engine.message}</p>
         <button class="primary" onclick={pick} disabled={picking}>Choose model file</button>
       </div>

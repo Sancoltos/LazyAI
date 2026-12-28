@@ -46,32 +46,42 @@ dark mode.
 - Add tests as you go, commit after each working step, tell the user exactly how to run and verify.
 
 ## Decisions
-- Tauri 2 + Svelte 5 + TypeScript; Rust backend. **Under review**, see "Open problem".
+- **Electron + Svelte 5 + TypeScript**, not Tauri. Step 1 was first built on Tauri (commit 10a08ab), but
+  about 3 s after every launch WebView2 opened a TLS connection to Microsoft (52.96.x / 40.99.x,
+  measured 2026-12-27) that no setting, proxy or flag stopped. The same check on Electron finds nothing.
+  The cost: a bigger download, and Chromium security fixes only arrive with our own releases, so keep
+  Electron up to date.
+- No runtime npm dependencies: everything is bundled at build time and listed in devDependencies.
+- The interface is served from `app://lazyai` with a CSP that blocks all network access. `electron/window.ts`
+  also cancels every other request, denies navigation, pop-ups and permissions (except copying), turns off
+  the spell checker (it can download dictionaries), points Chromium at a dead proxy, and keeps the browser
+  session in memory.
+- The interface can only do what `Bridge` in `electron/types.ts` lists. The file dialog runs in the main
+  process so the interface can never name a path. Every request checks its sender.
+- Only the main process talks to the engine, with `node:http` and its own agent (no proxy, no redirects).
 - llama.cpp is pinned in `scripts/fetch-engine.mjs` with SHA-256 digests. Vulkan build on Windows and
   Linux (31 MB, all GPU vendors) rather than CUDA (about 650 MB); Metal on Mac.
-- The interface never talks to the engine. Rust does, over HTTP with no proxy, no redirects and no TLS
-  support compiled in. The key is passed by environment, since command lines are readable.
-- `LLAMA_*` variables are removed from the engine's environment so they can't change its settings.
-- The engine is in a Windows job object, so it dies even if the app crashes. Mac and Linux still need
-  an equivalent.
+- The engine's key is passed by environment, since command lines are readable. `LLAMA_*` variables are
+  removed from its environment so they can't change its settings.
+- On Windows, Node puts child processes in a job object, so the engine dies even if the app crashes
+  (`check-app.mjs` verifies this). Mac and Linux still need an equivalent.
 - `GGML_VK_DISABLE_COOPMAT2=1`: cuts the first-ever shader compile on an RTX 3060 from about 25 s to
-  about 5 s, for 0.04 s more on a 1,200-token prompt. `warm_up` does that compile during loading.
+  about 5 s, for 0.04 s more on a 1,200-token prompt. `warmUp` does that compile during loading.
 - Replies are untrusted: raw HTML is escaped, images become a label, links are shown but not clickable,
-  then DOMPurify, then a CSP that blocks all network access.
+  then DOMPurify, then the CSP.
 - Engine output is kept in memory only, for error messages. Never written to disk.
 - Thinking is off by default for speed; the Think button turns it on.
+- For step 5: set Electron fuses (RunAsNode, NODE_OPTIONS and inspect off, ASAR integrity on), and ship
+  Electron's and Chromium's licence files.
 
-## Open problem: WebView2 contacts Microsoft
-Measured 2026-12-27, WebView2 159.0.4402.78: about 3 s after every launch its browser process opens a
-TLS connection to a Microsoft address (52.96.x / 40.99.x). It ignores `--proxy-server` and
-`--host-resolver-rules`, and is absent from Chromium's net log. Crash uploads and SmartScreen are
-already off. The contents are unknown. This breaks the "no telemetry" requirement.
+## Layout
+- `electron/`: main process (`main`, `window`, `engine`, `chat`, `http`, `gguf`), `preload`, shared `types`
+- `src/`: interface. `engine/`: downloaded llama.cpp (not in Git). `build/`: icons
 
 ## Commands
-- `npm run engine`: download the pinned engine (once)
-- `npm run app`: run in development
-- `npm test`, `npm run check`: interface tests and type check
-- `cargo test` in `src-tauri`: backend tests. Set `LAZYAI_TEST_MODEL` to a small GGUF to include the
-  real engine
-- `npm run tauri build -- --debug --no-bundle`, then `node scripts/check-app.mjs model.gguf`: drives the
-  real window with production security settings and records its network connections
+- `npm install`, then `npm run engine`: set up (once)
+- `npm run app`: build and run
+- `npm test`: all tests. Set `LAZYAI_TEST_MODEL` to a small GGUF to include the real engine
+- `npm run check`: type check
+- `npm run build`, then `node scripts/check-app.mjs model.gguf`: drives the real window for about a minute
+  and records its network connections (Windows). Run it after touching the window, engine or Electron version

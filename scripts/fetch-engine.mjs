@@ -1,4 +1,4 @@
-// Downloads the pinned llama.cpp build into src-tauri/engine, checking its SHA-256.
+// Downloads the pinned llama.cpp build into engine/, checking its SHA-256.
 // Developer-only: the app itself never downloads anything.
 import { createHash } from 'node:crypto'
 import { execFileSync } from 'node:child_process'
@@ -21,7 +21,7 @@ const target = `${process.platform}-${process.arch}`
 const asset = ASSETS[target]
 if (!asset) throw new Error(`No pinned llama.cpp build for ${target}`)
 const [suffix, sha256] = asset
-const out = join(dirname(fileURLToPath(import.meta.url)), '..', 'src-tauri', 'engine')
+const out = join(dirname(fileURLToPath(import.meta.url)), '..', 'engine')
 const stamp = join(out, 'BUILD')
 const want = `${BUILD} ${target}`
 
@@ -68,7 +68,7 @@ try {
   if (!licence.ok) throw new Error(`Licence download failed: HTTP ${licence.status}`)
   writeFileSync(join(out, 'LICENSE-llama.cpp.txt'), await licence.text())
   writeFileSync(stamp, want + '\n')
-  console.log(`Engine ${want} ready in src-tauri/engine`)
+  console.log(`Engine ${want} ready in engine/`)
 } finally {
   rmSync(tmp, { recursive: true, force: true })
 }

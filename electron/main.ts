@@ -8,6 +8,7 @@ import { Engine } from './engine'
 import { checkModelFile } from './gguf'
 import { detectHardware } from './hardware'
 import { Library } from './library'
+import { Memory } from './memory'
 import type { Store } from './store'
 import { suggest } from './suggest'
 import type { ChatEvent, SendRequest, StorageStatus } from './types'
@@ -26,12 +27,20 @@ const dataDir = app.getPath('userData')
 let window: BrowserWindow | null = null
 let gpu: Promise<number> | undefined
 const gpuMiB = () => (gpu ??= detectHardware(engineDir).then((h) => (h.gpu && !h.gpu.sharesRam ? h.gpu.memoryMiB : 0)))
-const engine = new Engine(engineDir, (status) => window?.webContents.send('engine-status', status), gpuMiB)
+const engine = new Engine(
+  engineDir,
+  (status) => {
+    window?.webContents.send('engine-status', status)
+    if (status.state === 'ready') memory.wake()
+  },
+  gpuMiB,
+)
 
 // Set once the database is open, which happens before the window exists.
 let store: Store
 let storage: StorageStatus
 let library: Library
+let memory: Memory
 let conversations: Conversations
 
 const keys: KeyStorage = {
@@ -57,7 +66,9 @@ async function openStorage() {
   ;({ store, status: storage } = await openVault(dataDir, keys))
   library = new Library(store)
   library.importOld(join(dataDir, 'models.json'))
-  conversations = new Conversations(store, () => engine.endpoint)
+  const endpoint = () => engine.endpoint
+  memory = new Memory(store, endpoint, (learned) => window?.webContents.send('learned', learned))
+  conversations = new Conversations(store, endpoint, memory)
 }
 
 /** Like ipcMain.handle, but only answers our own page. */
@@ -133,6 +144,7 @@ handle('storage-status', () => storage)
 handle('reset-storage', async () => {
   if (!storage.canReset) return
   await conversations.stop()
+  memory.pause()
   const models = store.models()
   store.close()
   setAside(dataDir)
@@ -144,7 +156,7 @@ const isId = (value: unknown): value is number => Number.isSafeInteger(value)
 
 handle('chats', () => store.chats())
 
-handle('open-chat', (_, id: unknown) => (isId(id) ? store.messages(id).map(({ id: _, ...message }) => message) : []))
+handle('open-chat', (_, id: unknown) => (isId(id) ? conversations.open(id) : []))
 
 handle('rename-chat', (_, id: unknown, title: unknown) => {
   if (isId(id) && typeof title === 'string' && title.trim()) store.renameChat(id, title.trim().slice(0, 200))
@@ -153,13 +165,35 @@ handle('rename-chat', (_, id: unknown, title: unknown) => {
 handle('delete-chat', async (_, id: unknown) => {
   if (!isId(id)) return
   await conversations.stop(id)
+  memory.interrupt()
   store.deleteChat(id)
 })
 
 handle('delete-all-chats', async () => {
   await conversations.stop()
+  memory.interrupt()
   store.deleteAllChats()
 })
+
+const fact = (value: unknown) => (typeof value === 'string' ? value.replace(/\s+/g, ' ').trim().slice(0, 300) : '')
+
+handle('memory', () => ({ enabled: memory.enabled, list: store.memories().reverse().map(({ id, text }) => ({ id, text })) }))
+
+handle('set-memory-enabled', (_, on: unknown) => void (memory.enabled = on === true))
+
+handle('add-memory', (_, text: unknown) => {
+  if (fact(text)) memory.add(fact(text))
+})
+
+handle('edit-memory', (_, id: unknown, text: unknown) => {
+  if (isId(id) && fact(text)) memory.edit(id, fact(text))
+})
+
+handle('delete-memory', (_, id: unknown) => {
+  if (isId(id)) memory.delete(id)
+})
+
+handle('delete-all-memories', () => memory.deleteAll())
 
 handle('send-message', async ({ sender }, id: unknown, request: SendRequest) => {
   const { chatId, text, think } = request
@@ -213,6 +247,7 @@ if (!app.requestSingleInstanceLock()) {
       .stop()
       .then(() => engine.shutdown())
       .finally(() => {
+        memory.pause()
         store.close()
         finished = true
         app.quit()

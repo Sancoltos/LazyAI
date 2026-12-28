@@ -47,7 +47,7 @@
   }
 </script>
 
-<section class="models">
+<section class="panel models">
   {#if firstRun}
     <h1>Private by design</h1>
     <p class="lead">

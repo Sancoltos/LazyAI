@@ -38,7 +38,7 @@ dark mode.
 2. Model picker, hardware detection, suggestions, error handling, crash recovery (done)
 3. Saved chat history, encrypted from the start (SQLCipher, key in the OS keychain) (done).
    The user's own logo replaces the Electron icon (done)
-4. Memory across chats (SQLite full-text search first; embeddings only if that isn't good enough)
+4. Memory across chats, with SQLite full-text search (done)
 5. Installers, licence notices (llama.cpp MIT, LLVM OpenMP), security check
 
 ## How to work
@@ -95,12 +95,26 @@ dark mode.
 - The main process owns conversations (`conversations.ts`) and saves replies every second. The interface only
   shows them. One reply runs at a time; opening another chat doesn't stop it, sending another message does.
 - Database changes go in as a new entry in `MIGRATIONS`, never by editing an old one.
+- Memory (`memory.ts`, `facts.ts`): the user's own model reads each message they send, 1.5 s after the reply,
+  and lists lasting facts as JSON. The worked examples in the prompt matter: without them a 4B model found 2
+  facts in 10. `checkFacts` then drops anything it can't trace to the user's words, plus restated requests,
+  fiction, passwords and long numbers. Missing a fact is better than inventing one. Replies are never read.
+- Recall is full-text search over each fact and the topic words the model gave it, plus `RELATED` words for
+  when those miss. The name and reply preferences go into every chat. Facts go in front of the user's message,
+  not in the system prompt, so the engine can reuse earlier work. Messages store fact ids, so edits and
+  deletions apply to old chats too.
+- Learning gives way to the user's next message and is picked up again later. It must use a streaming request:
+  otherwise the engine takes up to a second to notice it was cancelled. Without a graphics card, batches are
+  128 tokens for the same reason.
+- Messages sent while memory is off, or before the feature existed, are never read for facts.
+- `warmUp` includes prompts of 2 and 8 tokens because each needs shaders that take 6 to 12 s to compile the
+  first time (4B model, RTX 3060). To test with a cold shader cache, run a renamed copy of the engine.
 - For step 5: set Electron fuses (RunAsNode, NODE_OPTIONS and inspect off, ASAR integrity on), and ship
   Electron's and Chromium's licence files.
 
 ## Layout
 - `electron/`: main process (`main`, `window`, `engine`, `chat`, `http`, `gguf`, `hardware`,
-  `catalog`, `suggest`, `library`, `store`, `vault`, `conversations`), `preload`, shared `types`
+  `catalog`, `suggest`, `library`, `store`, `vault`, `conversations`, `memory`, `facts`), `preload`, shared `types`
 - `src/`: interface. `engine/`: downloaded llama.cpp (not in Git). `design/logo.png`: the user's logo.
   `build/`: icons made from it by `npm run icons`, on a light tile because the navy half vanishes on a dark
   taskbar
@@ -110,9 +124,11 @@ dark mode.
 - `npm run app`: build and run
 - `npm test`: all tests, run inside Electron's Node (the database crashes in Node older than 22.14). Set `LAZYAI_TEST_MODEL` to a small GGUF to include the real engine
 - `npm run check`: type check
-- `npm run build`, then any or all at once (Windows, about a minute, separate settings folder):
+- `npm run build`, then up to three at once (Windows, about a minute, separate settings folder; more than
+  three engines overflow a 6 GB card, and `npm test` with a model counts as two):
   - `node scripts/check-app.mjs model.gguf`: chat, security and network connections
   - `node scripts/check-models.mjs model.gguf`: first run, model list, remembering, crash recovery
   - `node scripts/check-history.mjs model.gguf`: saved chats, encryption on disk, crashes, a broken key
+  - `node scripts/check-memory.mjs model.gguf`: learning, using, editing and forgetting facts
   - Run them after touching the window, engine or Electron version
 - `node scripts/check-catalog.mjs`: checks the model list against Hugging Face. Run before every release

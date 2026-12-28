@@ -9,8 +9,8 @@ export type EngineStatus =
 export type FinishReason = 'finished' | 'stopped' | 'length'
 
 export type ChatEvent =
-  /** Always first. Tells a new chat what its id is. */
-  | { type: 'started'; chatId: number }
+  /** Always first. Tells a new chat what its id is, and which remembered facts went with the message. */
+  | { type: 'started'; chatId: number; memories: string[] }
   | { type: 'text'; text: string }
   | { type: 'thinking'; text: string }
   | { type: 'done'; reason: FinishReason; tokensPerSecond: number | null }
@@ -24,7 +24,16 @@ export type SavedMessage = ChatMessage & {
   reason: FinishReason | null
   /** Tokens per second. */
   speed: number | null
+  /** Remembered facts that went with this message. */
+  memories: string[]
 }
+
+/** The user's name and reply preferences go into every chat; other facts only where they're relevant. */
+export type MemoryKind = 'name' | 'replies' | 'other'
+export type MemoryItem = { id: number; text: string }
+export type MemoryState = { enabled: boolean; list: MemoryItem[] }
+/** Facts just picked up from a chat. */
+export type Learned = { chatId: number; texts: string[] }
 
 export type ChatSummary = { id: number; title: string; updated: number }
 
@@ -83,6 +92,15 @@ export type Bridge = {
   renameChat(id: number, title: string): Promise<void>
   deleteChat(id: number): Promise<void>
   deleteAllChats(): Promise<void>
+  /** Newest first. */
+  memory(): Promise<MemoryState>
+  /** Called when facts have been picked up from a chat. */
+  onLearned(listener: (learned: Learned) => void): void
+  setMemoryEnabled(on: boolean): Promise<void>
+  addMemory(text: string): Promise<void>
+  editMemory(id: number, text: string): Promise<void>
+  deleteMemory(id: number): Promise<void>
+  deleteAllMemories(): Promise<void>
   sendMessage(request: SendRequest, onEvent: (event: ChatEvent) => void): Promise<void>
   stopGeneration(): Promise<void>
 }

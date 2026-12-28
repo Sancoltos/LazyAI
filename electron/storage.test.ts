@@ -5,8 +5,9 @@ import type { AddressInfo } from 'node:net'
 import { tmpdir } from 'node:os'
 import { join } from 'node:path'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { Conversations, titleFor, toPrompt } from './conversations'
+import { answered, Conversations, titleFor } from './conversations'
 import { Library } from './library'
+import { Memory } from './memory'
 import { Store } from './store'
 import type { ChatEvent } from './types'
 import { openVault, setAside, type KeyStorage } from './vault'
@@ -197,7 +198,8 @@ describe('Conversations', () => {
     })
     await new Promise<void>((r) => server.listen(0, '127.0.0.1', r))
     store = new Store(':memory:', KEY)
-    conversations = new Conversations(store, () => ({ port: (server.address() as AddressInfo).port, key: 'k' }))
+    const endpoint = () => ({ port: (server.address() as AddressInfo).port, key: 'k' })
+    conversations = new Conversations(store, endpoint, new Memory(store, () => null))
   })
   afterEach(() => (server.closeAllConnections(), server.close(), store.close()))
 
@@ -279,7 +281,7 @@ describe('Conversations', () => {
 
 it('leaves unanswered questions out of the prompt', () => {
   const m = (role: 'user' | 'assistant', content: string) => ({ role, content })
-  expect(toPrompt([m('user', 'a'), m('assistant', ''), m('user', 'b'), m('assistant', 'B'), m('user', 'c')])).toEqual([
+  expect(answered([m('user', 'a'), m('assistant', ''), m('user', 'b'), m('assistant', 'B'), m('user', 'c')])).toEqual([
     m('user', 'b'),
     m('assistant', 'B'),
     m('user', 'c'),

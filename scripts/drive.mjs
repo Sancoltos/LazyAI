@@ -76,7 +76,7 @@ export async function connect({ app, started }, port, shots) {
     writeFileSync(join(shots, `${name}.png`), Buffer.from(data, 'base64'))
   }
   const key = async (name, code) => {
-    for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code })
+    for (const type of ['keyDown', 'keyUp']) await cdp('Input.dispatchKeyEvent', { type, key: name, code: name, windowsVirtualKeyCode: code, ...(name === 'Enter' && { text: '\r' }) })
   }
   const say = async (text) => {
     await js(`document.querySelector('textarea').focus()`)

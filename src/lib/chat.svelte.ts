@@ -3,7 +3,12 @@ import { MarkdownStream } from './markdown'
 
 export class UserMessage {
   readonly role = 'user'
-  constructor(readonly content: string) {}
+  /** Remembered facts that went with this message. */
+  memories = $state.raw<string[]>([])
+
+  constructor(readonly content: string, memories: string[] = []) {
+    this.memories = memories
+  }
 }
 
 export class Reply {
@@ -85,7 +90,7 @@ export class Chat {
 
   show(id: number, saved: SavedMessage[]) {
     this.id = id
-    this.messages = saved.map((m) => (m.role === 'user' ? new UserMessage(m.content) : Reply.saved(m)))
+    this.messages = saved.map((m) => (m.role === 'user' ? new UserMessage(m.content, m.memories) : Reply.saved(m)))
   }
 
   send(text: string, think: boolean) {
@@ -106,6 +111,8 @@ export class Chat {
       await bridge().sendMessage({ chatId: this.id, text, think }, (event) => {
         if (event.type === 'started') {
           this.id = event.chatId
+          const question = before.at(-1)
+          if (question?.role === 'user') question.memories = event.memories
           this.onSaved()
         }
         reply.handle(event)

@@ -8,6 +8,8 @@
     busyId,
     onOpen,
     onNew,
+    onMemory,
+    memoryOpen,
     onChanged,
     onDeleted,
   }: {
@@ -16,6 +18,8 @@
     busyId: number | null
     onOpen: (id: number) => void
     onNew: () => void
+    onMemory: () => void
+    memoryOpen: boolean
     onChanged: () => Promise<void>
     /** Null means every chat. */
     onDeleted: (id: number | null) => void
@@ -99,15 +103,14 @@
     {/each}
   </div>
 
-  {#if chats.length}
-    <div class="all">
-      {#if confirming === 'all'}
-        <span class="ask">Delete every chat?</span>
-        <button class="danger" onclick={removeAll}>Delete all</button>
-        <button onclick={() => (confirming = null)}>Keep</button>
-      {:else}
-        <button onclick={() => (confirming = 'all')}>Delete all chats</button>
-      {/if}
-    </div>
-  {/if}
+  <div class="all">
+    {#if confirming === 'all'}
+      <span class="ask">Delete every chat?</span>
+      <button class="danger" onclick={removeAll}>Delete all</button>
+      <button onclick={() => (confirming = null)}>Keep</button>
+    {:else}
+      <button class="memory-link" onclick={onMemory} aria-current={memoryOpen}>Memory</button>
+      {#if chats.length}<button onclick={() => (confirming = 'all')}>Delete all chats</button>{/if}
+    {/if}
+  </div>
 </nav>

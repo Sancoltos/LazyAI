@@ -15,27 +15,18 @@ export async function streamReply(
 ): Promise<void> {
   let last: ChatEvent
   try {
-    last = await run(endpoint, messages, think, signal, emit)
+    const body = { messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...messages], ...(!think && { reasoning_effort: 'none' }) }
+    last = await stream(endpoint, body, signal, emit)
   } catch {
     last = { type: 'error', message: LOST }
   }
   emit(signal.aborted ? { type: 'done', reason: 'stopped', tokensPerSecond: null } : last)
 }
 
-async function run(
-  endpoint: Endpoint,
-  messages: ChatMessage[],
-  think: boolean,
-  signal: AbortSignal,
-  emit: (event: ChatEvent) => void,
-): Promise<ChatEvent> {
-  const body = {
-    messages: [{ role: 'system', content: SYSTEM_PROMPT }, ...messages],
-    stream: true,
-    ...(!think && { reasoning_effort: 'none' }),
-  }
+/** Sends a chat request, emitting text as it comes. Resolves to how it ended; throws if the engine stops. */
+export async function stream(endpoint: Endpoint, body: object, signal: AbortSignal, emit: (event: ChatEvent) => void): Promise<ChatEvent> {
   // Aborting closes the connection, which makes the server stop generating.
-  const res = await call(endpoint, 'POST', '/v1/chat/completions', { body, signal })
+  const res = await call(endpoint, 'POST', '/v1/chat/completions', { body: { ...body, stream: true }, signal })
   if (res.statusCode !== 200) return explain(parse(await readAll(res))?.error)
 
   // Decodes as a stream, so a character cut in half between two chunks is never garbled.

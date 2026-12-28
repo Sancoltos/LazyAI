@@ -1,12 +1,15 @@
 <script lang="ts">
   import { onMount, tick } from 'svelte'
-  import { bridge, watchStatus, type ChatSummary, type EngineStatus, type StorageStatus } from './lib/api'
+  import { bridge, watchStatus, type ChatSummary, type EngineStatus, type Learned, type StorageStatus } from './lib/api'
   import { Chat } from './lib/chat.svelte'
   import ChatList from './lib/ChatList.svelte'
+  import Memory from './lib/Memory.svelte'
   import Models from './lib/Models.svelte'
 
+  type View = 'chat' | 'models' | 'memory'
+
   let engine = $state<EngineStatus>()
-  let choosing = $state(false)
+  let chosen = $state<View>('chat')
   let draft = $state('')
   let think = $state(false)
   let scroller: HTMLElement
@@ -23,12 +26,18 @@
   const ready = $derived(engine?.state === 'ready')
   const modelName = $derived(engine && engine.state !== 'none' ? engine.model.replace(/\.gguf$/i, '') : '')
   const firstRun = $derived(engine?.state === 'none' && !chat.messages.length)
-  const showModels = $derived(choosing || firstRun)
+  const view = $derived(chosen === 'chat' && firstRun ? 'models' : chosen)
+  /** The latest facts picked up, shown under the chat they came from until the next message. */
+  let learned = $state.raw<Learned>()
 
   onMount(() => {
     void watchStatus((s) => (engine = s))
     void bridge().storageStatus().then((s) => (storage = s))
     void refresh()
+    bridge().onLearned((l) => {
+      learned = l
+      if (l.chatId === chat.id) void tick().then(toBottom)
+    })
   })
 
   function blank() {
@@ -49,7 +58,7 @@
         chat = opened
       }
     }
-    await show(false)
+    await show('chat')
   }
 
   function onDeleted(id: number | null) {
@@ -63,7 +72,7 @@
   }
 
   $effect(() => {
-    if (ready && !showModels) input?.focus()
+    if (ready && view === 'chat') input?.focus()
   })
 
   function toBottom() {
@@ -74,18 +83,19 @@
     follow = scroller.scrollHeight - scroller.scrollTop - scroller.clientHeight < 60
   }
 
-  async function show(models: boolean) {
-    choosing = models
-    follow = !models
+  async function show(next: View) {
+    chosen = next
+    follow = next === 'chat'
     await tick()
-    if (models) scroller.scrollTop = 0
-    else toBottom()
+    if (follow) toBottom()
+    else scroller.scrollTop = 0
   }
 
   function send() {
     const text = draft.trim()
     if (!text || !ready || chat.busy) return
     draft = ''
+    learned = undefined
     follow = true
     running = chat
     void chat.send(text, think)
@@ -95,8 +105,13 @@
   function newChat() {
     if (innerWidth < 760) sidebar = false
     if (chat.messages.length) chat = blank()
-    void show(false)
+    void show('chat')
     input?.focus()
+  }
+
+  function openMemory() {
+    if (innerWidth < 760) sidebar = false
+    void show('memory')
   }
 
   function retry() {
@@ -112,7 +127,7 @@
   }
 
   function onEscape() {
-    if (choosing) void show(false)
+    if (chosen !== 'chat') void show('chat')
     else chat.stop()
   }
 
@@ -133,10 +148,12 @@
   <aside>
     <ChatList
       {chats}
-      currentId={showModels ? null : chat.id}
+      currentId={view === 'chat' ? chat.id : null}
       busyId={running?.busy ? running.id : null}
       onOpen={openChat}
       onNew={newChat}
+      onMemory={openMemory}
+      memoryOpen={view === 'memory'}
       onChanged={refresh}
       {onDeleted}
     />
@@ -145,12 +162,12 @@
 <div class="page">
 <header>
   <button class="quiet" onclick={() => (sidebar = !sidebar)} aria-expanded={sidebar}>{sidebar ? 'Hide chats' : 'Chats'}</button>
-  <button class="quiet" onclick={() => show(!choosing)} disabled={firstRun} aria-expanded={showModels} title="Models">
+  <button class="quiet" onclick={() => show(view === 'models' ? 'chat' : 'models')} disabled={firstRun && view === 'models'} aria-expanded={view === 'models'} title="Models">
     <span class="dot {engine?.state}"></span>
     <span class="name">{modelName || 'No model'}</span>
   </button>
-  {#if choosing && !firstRun}
-    <button class="quiet" onclick={() => show(false)}>Back to chat</button>
+  {#if chosen !== 'chat' && !(firstRun && view === 'models')}
+    <button class="quiet" onclick={() => show('chat')}>Back to chat</button>
   {:else if !sidebar}
     <button class="quiet" onclick={newChat} disabled={!chat.messages.length}>New chat</button>
   {/if}
@@ -168,8 +185,10 @@
 <!-- svelte-ignore a11y_click_events_have_key_events, a11y_no_noninteractive_element_interactions -->
 <main bind:this={scroller} onscroll={onScroll} onclick={onClick}>
   <div class="column">
-    {#if showModels}
-      <Models {firstRun} onUse={() => show(false)} />
+    {#if view === 'models'}
+      <Models {firstRun} onUse={() => show('chat')} />
+    {:else if view === 'memory'}
+      <Memory {learned} />
     {:else}
       {#if !chat.messages.length}
         <section class="welcome">
@@ -185,6 +204,12 @@
       {#each chat.messages as message, i (i)}
         {#if message.role === 'user'}
           <div class="user">{message.content}</div>
+          {#if message.memories.length}
+            <details class="used">
+              <summary>From memory</summary>
+              <ul>{#each message.memories as fact, n (n)}<li>{fact}</li>{/each}</ul>
+            </details>
+          {/if}
         {:else}
           <article class="reply" aria-busy={message.active}>
             {#if message.thinking}
@@ -212,25 +237,32 @@
         {/if}
       {/each}
 
+      {#if learned && learned.chatId === chat.id}
+        <p class="note learned" role="status">
+          Remembered: {learned.texts.join(' ')}
+          <button onclick={openMemory}>Change</button>
+        </p>
+      {/if}
+
       {#if engine?.state === 'loading' && engine.recovering}
         <p class="note" role="status">The engine stopped unexpectedly. Restarting it…</p>
       {:else if engine?.state === 'failed'}
         <div class="problem" role="alert">
           <p>{engine.message}</p>
-          <button class="primary" onclick={() => show(true)}>Choose a model</button>
+          <button class="primary" onclick={() => show('models')}>Choose a model</button>
           <button class="plain" onclick={() => bridge().reloadModel()}>Try again</button>
         </div>
       {:else if engine?.state === 'none'}
         <div class="problem">
           <p>No model is loaded.</p>
-          <button class="primary" onclick={() => show(true)}>Choose a model</button>
+          <button class="primary" onclick={() => show('models')}>Choose a model</button>
         </div>
       {/if}
     {/if}
   </div>
 </main>
 
-{#if !showModels}
+{#if view === 'chat'}
   <footer>
     <form class="composer" onsubmit={(e) => (e.preventDefault(), send())}>
       <textarea

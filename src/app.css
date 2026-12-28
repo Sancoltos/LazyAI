@@ -57,6 +57,8 @@ nav li > button.danger:not(.open), nav .all button.danger { color: var(--accent)
 nav .ask { flex: 1; padding-left: 8px; }
 nav input { flex: 1; min-width: 0; margin: 2px; padding: 5px 6px; font: inherit; color: inherit; background: var(--bg); border: 1px solid var(--muted); border-radius: 6px; }
 nav .empty { margin: 14px 8px; color: var(--muted); }
+nav .all .memory-link { margin-right: auto; }
+nav .all .memory-link[aria-current='true'] { color: var(--text); }
 nav .all { display: flex; align-items: center; padding: 8px 10px; border-top: 1px solid var(--line); }
 
 .banner { display: flex; align-items: center; gap: 16px; margin: 0 24px 8px; padding: 10px 16px; border: 1px solid var(--accent); border-radius: var(--radius); font-size: 13px; }
@@ -126,21 +128,31 @@ header .quiet { display: flex; align-items: center; gap: 8px; min-width: 0; whit
 .problem { margin-top: 28px; padding: 18px 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); }
 .problem p { margin: 0 0 14px; }
 
-/* Models */
-.models { padding-top: 4vh; }
-.models h1 { margin: 0 0 8px; font-size: 24px; font-weight: 600; letter-spacing: -0.02em; }
+/* Models and memory */
+.panel { padding-top: 4vh; }
+.panel h1 { margin: 0 0 8px; font-size: 24px; font-weight: 600; letter-spacing: -0.02em; }
 .models h2 { margin: 44px 0 4px; font-size: 16px; font-weight: 600; }
 .lead { margin: 0 0 24px; max-width: 60ch; color: var(--muted); }
 .meta { color: var(--muted); font-size: 13px; }
-.models > .meta { margin: 0 0 16px; }
-.models ul { margin: 0 0 20px; padding: 0; list-style: none; }
-.models li { display: flex; align-items: center; gap: 12px; }
+.panel > .meta { margin: 0 0 16px; }
+.panel ul { margin: 0 0 20px; padding: 0; list-style: none; }
+.panel li { display: flex; align-items: center; gap: 12px; }
 .models strong { font-weight: 600; overflow-wrap: anywhere; }
-.models .linked { margin-top: 20px; border-top: 1px solid var(--line); }
+.panel .linked { margin-top: 20px; border-top: 1px solid var(--line); }
 .linked li { padding: 12px 0; border-bottom: 1px solid var(--line); }
 .linked li > div { flex: 1; min-width: 0; }
 .linked .meta { display: block; }
 .tag { flex: none; font-size: 12px; font-weight: 550; color: var(--muted); }
+.panel form { display: flex; gap: 8px; margin-top: 24px; }
+.panel input { flex: 1; min-width: 0; padding: 7px 12px; font: inherit; color: inherit; background: var(--raised); border: 1px solid var(--line); border-radius: 8px; }
+.memory .linked li { gap: 4px; }
+.memory .linked div { margin-right: 12px; overflow-wrap: anywhere; }
+.memory .meta { margin-top: 16px; }
+.switch { display: flex; align-items: center; gap: 12px; padding: 4px 0; }
+.track { flex: none; width: 36px; height: 20px; padding: 3px; border-radius: 10px; background: var(--muted); }
+.track::before { content: ''; display: block; width: 14px; height: 14px; border-radius: 50%; background: var(--raised); transition: translate 0.15s; }
+.switch[aria-checked='true'] .track { background: var(--accent); }
+.switch[aria-checked='true'] .track::before { translate: 16px; }
 .cards li { margin-bottom: 12px; padding: 16px 20px; border: 1px solid var(--line); border-radius: var(--radius); background: var(--raised); }
 .cards li.best { border-color: var(--accent); }
 .cards .best .card-text .tag { color: var(--accent); }
@@ -151,6 +163,10 @@ header .quiet { display: flex; align-items: center; gap: 8px; min-width: 0; whit
 
 details { margin-bottom: 14px; color: var(--muted); font-size: 13px; }
 summary { width: fit-content; cursor: pointer; }
+.used { margin: -18px 0 28px; font-size: 12px; }
+.used summary { margin-left: auto; }
+.used ul { width: fit-content; max-width: 85%; margin: 6px 0 0 auto; padding: 0; list-style: none; text-align: right; }
+.learned button { padding: 0 4px; text-decoration: underline; text-underline-offset: 3px; }
 .thoughts { margin-top: 8px; padding-left: 14px; border-left: 2px solid var(--line); white-space: pre-wrap; }
 
 .waiting { width: 8px; height: 8px; margin: 9px 0; border-radius: 50%; background: var(--accent); animation: pulse 1.2s ease-in-out infinite; }

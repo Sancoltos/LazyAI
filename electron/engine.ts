@@ -49,9 +49,10 @@ export class Engine {
   }
 
   async #launch(path: string, model: string) {
-    const problem = await checkModelFile(path, await this.gpuMiB())
+    const gpuMiB = await this.gpuMiB()
+    const problem = await checkModelFile(path, gpuMiB)
     if (problem) return this.#set({ state: 'failed', model, message: problem })
-    this.#start(path, model, { port: await freePort(), key: randomBytes(32).toString('hex') })
+    this.#start(path, model, { port: await freePort(), key: randomBytes(32).toString('hex') }, gpuMiB > 0)
   }
 
   /** Restarts after a crash, unless something else has been asked for in the meantime. */
@@ -88,7 +89,7 @@ export class Engine {
     await running.exited
   }
 
-  #start(path: string, model: string, endpoint: Endpoint) {
+  #start(path: string, model: string, endpoint: Endpoint, hasGpu: boolean) {
     // Settings left in the user's environment must not be able to change how we run.
     const env = Object.fromEntries(Object.entries(process.env).filter(([name]) => !/^LLAMA_/i.test(name)))
     const args = [
@@ -98,6 +99,8 @@ export class Engine {
       ['--cache-ram', PROMPT_CACHE],
       ['--cors-origins', 'localhost'],
       ['--offline', '--no-ui', '--no-slots'],
+      // The engine can't stop in the middle of a batch, and on a processor a full one takes seconds.
+      hasGpu ? [] : ['--batch-size', 128, '--ubatch-size', 128],
     ]
     // Not detached, so on Windows Node puts it in a job object that closes with the app. Even a
     // crash can't leave a model loaded in the background.
@@ -178,7 +181,7 @@ async function untilReady(endpoint: Endpoint, signal: AbortSignal) {
  * Once compiled, all of this takes well under a second.
  */
 async function warmUp(endpoint: Endpoint, signal: AbortSignal) {
-  for (const [step, words] of [30, 31, 150, 600, 800].entries()) {
+  for (const [step, words] of [30, 31, 2, 8, 150, 600, 800].entries()) {
     const started = performance.now()
     const body = { prompt: 'river '.repeat(words), n_predict: 4, cache_prompt: false }
     await readAll(await call(endpoint, 'POST', '/completion', { body, signal }))

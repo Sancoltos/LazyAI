@@ -8,7 +8,7 @@ const { Chat } = await import('./chat.svelte')
 
 const answer = (...events: ChatEvent[]) =>
   sendMessage.mockImplementationOnce(async (_: SendRequest, on: (e: ChatEvent) => void) => events.forEach(on))
-const started: ChatEvent = { type: 'started', chatId: 7 }
+const started: ChatEvent = { type: 'started', chatId: 7, memories: ['The user has a dog.'] }
 const done: ChatEvent = { type: 'done', reason: 'finished', tokensPerSecond: 50 }
 
 beforeEach(() => sendMessage.mockReset())
@@ -19,6 +19,7 @@ it('shows a reply and keeps using the same chat', async () => {
   answer(started, { type: 'thinking', text: 'hmm' }, { type: 'text', text: 'Hel' }, { type: 'text', text: 'lo' }, done)
   await chat.send('hi', false)
   expect(chat.messages[1]).toMatchObject({ blocks: ['<p>Hello</p>\n'], thinking: 'hmm', note: '50 tokens/s' })
+  expect(chat.messages[0]).toMatchObject({ content: 'hi', memories: ['The user has a dog.'] })
   expect(chat.busy).toBe(false)
   expect(onSaved).toHaveBeenCalledOnce()
 
@@ -54,16 +55,16 @@ it('sends the text again if the message never got as far as being saved', async 
 
 it('shows saved chats as they were', () => {
   const chat = new Chat()
-  const saved = { thinking: '', error: '', reason: null, speed: null }
+  const saved = { thinking: '', error: '', reason: null, speed: null, memories: [] as string[] }
   chat.show(3, [
-    { ...saved, role: 'user', content: '**hi**' },
+    { ...saved, role: 'user', content: '**hi**', memories: ['fact'] },
     { ...saved, role: 'assistant', content: '**yo**', thinking: 't', reason: 'stopped' },
     { ...saved, role: 'user', content: 'x' },
     { ...saved, role: 'assistant', content: '', error: 'crashed' },
   ])
   expect(chat.busy).toBe(false)
   expect(chat.messages).toMatchObject([
-    { content: '**hi**' },
+    { content: '**hi**', memories: ['fact'] },
     { blocks: ['<p><strong>yo</strong></p>\n'], thinking: 't', note: 'Stopped' },
     { content: 'x' },
     { blocks: [], error: 'crashed' },

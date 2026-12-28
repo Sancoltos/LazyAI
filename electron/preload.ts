@@ -26,6 +26,13 @@ const bridge: Bridge = {
   renameChat: (id, title) => ipcRenderer.invoke('rename-chat', id, title),
   deleteChat: (id) => ipcRenderer.invoke('delete-chat', id),
   deleteAllChats: () => ipcRenderer.invoke('delete-all-chats'),
+  memory: () => ipcRenderer.invoke('memory'),
+  onLearned: (listener) => void ipcRenderer.on('learned', (_, learned) => listener(learned)),
+  setMemoryEnabled: (on) => ipcRenderer.invoke('set-memory-enabled', on),
+  addMemory: (text) => ipcRenderer.invoke('add-memory', text),
+  editMemory: (id, text) => ipcRenderer.invoke('edit-memory', id, text),
+  deleteMemory: (id) => ipcRenderer.invoke('delete-memory', id),
+  deleteAllMemories: () => ipcRenderer.invoke('delete-all-memories'),
   sendMessage: (request, onEvent) => {
     const id = ++nextId
     listeners.set(id, onEvent)

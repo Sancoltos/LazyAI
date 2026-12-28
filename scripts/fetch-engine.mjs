@@ -55,10 +55,11 @@ try {
   if (entries.length === 1 && entries[0].isDirectory()) root = join(root, entries[0].name)
 
   // Ship only the server and the libraries it loads, not the other tools.
+  // The Mac server is linked against the RPC library and won't start without it.
   const keep = (f) =>
     /^llama-server(\.exe)?$/.test(f) ||
     /^LICENSE/.test(f) ||
-    (/\.(dll|so|dylib|metal)(\.|$)/.test(f) && (!/-impl\./.test(f) || /llama-server-impl\./.test(f)) && !/ggml-rpc/.test(f))
+    (/\.(dll|so|dylib|metal)(\.|$)/.test(f) && (!/-impl\./.test(f) || /llama-server-impl\./.test(f)) && (process.platform === 'darwin' || !/ggml-rpc/.test(f)))
   rmSync(out, { recursive: true, force: true })
   mkdirSync(out, { recursive: true })
   for (const f of readdirSync(root).filter(keep)) {

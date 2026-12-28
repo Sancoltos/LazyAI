@@ -1,0 +1,29 @@
+From 94aecf481581ff8d672a7e52caa8ee740462a08f Mon Sep 17 00:00:00 2001
+From: ADAM_WALTERS <adamwalters59@yahoo.com>
+Date: Mon, 28 Dec 2026 05:42:29 +0000
+Subject: [PATCH] Ship the RPC library the Mac engine links against
+
+---
+ scripts/fetch-engine.mjs | 3 ++-
+ 1 file changed, 2 insertions(+), 1 deletion(-)
+
+diff --git a/scripts/fetch-engine.mjs b/scripts/fetch-engine.mjs
+index 3658311..7a63531 100644
+--- a/scripts/fetch-engine.mjs
++++ b/scripts/fetch-engine.mjs
+@@ -55,10 +55,11 @@ try {
+   if (entries.length === 1 && entries[0].isDirectory()) root = join(root, entries[0].name)
+ 
+   // Ship only the server and the libraries it loads, not the other tools.
++  // The Mac server is linked against the RPC library and won't start without it.
+   const keep = (f) =>
+     /^llama-server(\.exe)?$/.test(f) ||
+     /^LICENSE/.test(f) ||
+-    (/\.(dll|so|dylib|metal)(\.|$)/.test(f) && (!/-impl\./.test(f) || /llama-server-impl\./.test(f)) && !/ggml-rpc/.test(f))
++    (/\.(dll|so|dylib|metal)(\.|$)/.test(f) && (!/-impl\./.test(f) || /llama-server-impl\./.test(f)) && (process.platform === 'darwin' || !/ggml-rpc/.test(f)))
+   rmSync(out, { recursive: true, force: true })
+   mkdirSync(out, { recursive: true })
+   for (const f of readdirSync(root).filter(keep)) {
+-- 
+2.43.0
+

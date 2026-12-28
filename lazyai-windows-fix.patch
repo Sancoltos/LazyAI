@@ -1,0 +1,26 @@
+From dad8e30f66df99aed31ae3dd3bb6c4fc98c9a46a Mon Sep 17 00:00:00 2001
+From: ADAM_WALTERS <adamwalters59@yahoo.com>
+Date: Mon, 28 Dec 2026 05:44:32 +0000
+Subject: [PATCH] Run the engine itself in the packaged-app check, not a
+ library
+
+---
+ .github/workflows/installers.yml | 2 +-
+ 1 file changed, 1 insertion(+), 1 deletion(-)
+
+diff --git a/.github/workflows/installers.yml b/.github/workflows/installers.yml
+index 94bcbb4..7808354 100644
+--- a/.github/workflows/installers.yml
++++ b/.github/workflows/installers.yml
+@@ -43,7 +43,7 @@ jobs:
+ 
+       - name: Check the packaged engine starts
+         run: |
+-          server=$(find release -type f -path '*esources/engine/llama-server*' | head -n 1)
++          server=$(find release -type f \( -path '*esources/engine/llama-server' -o -path '*esources/engine/llama-server.exe' \) | head -n 1)
+           "$server" --version
+ 
+       - name: Check the Mac signature
+-- 
+2.43.0
+

@@ -1,0 +1,163 @@
+From ffd85ca64548157eaddc7ea311cae1c799863af4 Mon Sep 17 00:00:00 2001
+From: ADAM_WALTERS <adamwalters59@yahoo.com>
+Date: Mon, 28 Dec 2026 05:35:30 +0000
+Subject: [PATCH] Build Windows, Mac and Linux installers with GitHub Actions
+
+---
+ .github/workflows/installers.yml | 78 ++++++++++++++++++++++++++++++++
+ CLAUDE.md                        |  2 +-
+ electron/window.ts               |  2 +
+ package.json                     | 27 ++++++++++-
+ 4 files changed, 107 insertions(+), 2 deletions(-)
+ create mode 100644 .github/workflows/installers.yml
+
+diff --git a/.github/workflows/installers.yml b/.github/workflows/installers.yml
+new file mode 100644
+index 0000000..94bcbb4
+--- /dev/null
++++ b/.github/workflows/installers.yml
+@@ -0,0 +1,78 @@
++name: Installers
++
++on:
++  push:
++    tags: ['v*']
++  pull_request:
++  workflow_dispatch:
++
++permissions:
++  contents: read
++
++jobs:
++  build:
++    strategy:
++      fail-fast: false
++      matrix:
++        os: [windows-latest, macos-latest, ubuntu-24.04]
++    runs-on: ${{ matrix.os }}
++    timeout-minutes: 30
++    defaults:
++      run:
++        shell: bash
++    steps:
++      - uses: actions/checkout@v7
++
++      - uses: actions/setup-node@v7
++        with:
++          node-version: 24
++          cache: npm
++
++      - name: Check the tag matches package.json
++        if: github.ref_type == 'tag'
++        run: test "v$(node -p "require('./package.json').version")" = "$GITHUB_REF_NAME"
++
++      - run: npm ci
++      - run: npm run engine
++      - run: npm run check
++      - run: npm test
++      - run: npm run installer
++        env:
++          # Builds are unsigned; stop electron-builder looking for a certificate.
++          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
++
++      - name: Check the packaged engine starts
++        run: |
++          server=$(find release -type f -path '*esources/engine/llama-server*' | head -n 1)
++          "$server" --version
++
++      - name: Check the Mac signature
++        if: runner.os == 'macOS'
++        run: codesign --verify --deep --strict release/mac-arm64/LazyAI.app
++
++      - uses: actions/upload-artifact@v7
++        with:
++          name: LazyAI-${{ runner.os }}
++          path: |
++            release/*.exe
++            release/*.dmg
++            release/*.AppImage
++            release/*.deb
++          if-no-files-found: error
++
++  release:
++    if: github.ref_type == 'tag'
++    needs: build
++    runs-on: ubuntu-24.04
++    permissions:
++      contents: write
++    steps:
++      - uses: actions/download-artifact@v8
++        with:
++          path: installers
++          merge-multiple: true
++
++      - name: Create a draft release
++        env:
++          GH_TOKEN: ${{ github.token }}
++        run: gh release create "$GITHUB_REF_NAME" installers/* --repo "$GITHUB_REPOSITORY" --draft --generate-notes
+diff --git a/CLAUDE.md b/CLAUDE.md
+index 71f21d7..e9492a7 100644
+--- a/CLAUDE.md
++++ b/CLAUDE.md
+@@ -39,7 +39,7 @@ dark mode.
+ 3. Saved chat history, encrypted from the start (SQLCipher, key in the OS keychain) (done).
+    The user's own logo replaces the Electron icon (done)
+ 4. Memory across chats, with SQLite full-text search (done)
+-5. Windows installer, licence notices, security check (done). Mac and Linux installers are not built or tested
++5. Windows installer, licence notices, security check (done). Mac (Apple Silicon) and Linux installers are built by `.github/workflows/installers.yml` but not tested by hand
+ 
+ ## How to work
+ - Windows first, but keep the code portable to Mac and Linux.
+diff --git a/electron/window.ts b/electron/window.ts
+index 81c8088..6465bdb 100644
+--- a/electron/window.ts
++++ b/electron/window.ts
+@@ -58,6 +58,8 @@ export function resolveAsset(root: string, url: string): string | null {
+   } catch {
+     return null
+   }
++  // A backslash separates folders only on Windows, and no file of ours has one.
++  if (path.includes('\\')) return null
+   const file = normalize(join(root, path === '/' ? 'index.html' : path))
+   return file.startsWith(root + sep) && extname(file) in TYPES ? file : null
+ }
+diff --git a/package.json b/package.json
+index 1227745..5dc8744 100644
+--- a/package.json
++++ b/package.json
+@@ -69,6 +69,31 @@
+       "enableNodeCliInspectArguments": false,
+       "enableEmbeddedAsarIntegrityValidation": true,
+       "onlyLoadAppFromAsar": true
++    },
++    "mac": {
++      "target": [
++        {
++          "target": "dmg",
++          "arch": [
++            "arm64"
++          ]
++        }
++      ],
++      "icon": "build/icon.icns",
++      "identity": "-",
++      "hardenedRuntime": false,
++      "artifactName": "LazyAI-${version}-mac-${arch}.${ext}"
++    },
++    "linux": {
++      "target": [
++        "AppImage",
++        "deb"
++      ],
++      "icon": "build/icon.png",
++      "category": "Utility",
++      "maintainer": "Sancoltos <Sancoltos@users.noreply.github.com>",
++      "artifactName": "LazyAI-${version}-linux-${arch}.${ext}"
+     }
+-  }
++  },
++  "homepage": "https://github.com/Sancoltos/LazyAI"
+ }
+-- 
+2.43.0
+

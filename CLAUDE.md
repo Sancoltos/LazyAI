@@ -34,9 +34,11 @@ The user monitors and tests; Claude writes the code.
 dark mode.
 
 ## Build order (stop after each step so the user can test)
-1. Chat with one model
-2. Model picker, hardware detection, suggestions, error handling, crash recovery
-3. Saved chat history, encrypted from the start (SQLCipher, key in the OS keychain)
+1. Chat with one model (done)
+2. Model picker, hardware detection, suggestions, error handling, crash recovery (done)
+3. Saved chat history, encrypted from the start (SQLCipher, key in the OS keychain).
+   **At the end of step 3, ask the user for their icon picture** (they will point to a folder) and use it
+   to replace the icons in `build/`, the window icon and the Electron default
 4. Memory across chats (SQLite full-text search first; embeddings only if that isn't good enough)
 5. Installers, licence notices (llama.cpp MIT, LLVM OpenMP), security check
 
@@ -71,11 +73,25 @@ dark mode.
   then DOMPurify, then the CSP.
 - Engine output is kept in memory only, for error messages. Never written to disk.
 - Thinking is off by default for speed; the Think button turns it on.
+- General adult audience: no content filter. The built-in list has official models only, never "uncensored"
+  ones, though users may load any file. A notice under the message box says replies may be wrong or
+  inappropriate.
+- Hardware comes from `llama-server --list-devices`, so it matches what the engine can really use. Built-in
+  graphics ("uma: 1") count as no graphics card.
+- `electron/catalog.ts` memory figures were measured with llama.cpp's `llama-fit-params` at a 16K context.
+  `electron/suggest.ts` keeps 1.6 GB of graphics memory and 55% of RAM free, and rules out models that
+  would be painfully slow.
+- "Get it" opens the exact file's page, not the model's main page, because the main page has no obvious
+  download button. The main process builds the address from the catalog; the interface only sends an id.
+- After a crash the engine restarts once. A second crash within a minute is reported instead.
+- Linked model paths are in `models.json` in the app's data folder, unencrypted. Move them into the
+  encrypted database in step 3.
 - For step 5: set Electron fuses (RunAsNode, NODE_OPTIONS and inspect off, ASAR integrity on), and ship
   Electron's and Chromium's licence files.
 
 ## Layout
-- `electron/`: main process (`main`, `window`, `engine`, `chat`, `http`, `gguf`), `preload`, shared `types`
+- `electron/`: main process (`main`, `window`, `engine`, `chat`, `http`, `gguf`, `hardware`,
+  `catalog`, `suggest`, `library`), `preload`, shared `types`
 - `src/`: interface. `engine/`: downloaded llama.cpp (not in Git). `build/`: icons
 
 ## Commands
@@ -83,5 +99,8 @@ dark mode.
 - `npm run app`: build and run
 - `npm test`: all tests. Set `LAZYAI_TEST_MODEL` to a small GGUF to include the real engine
 - `npm run check`: type check
-- `npm run build`, then `node scripts/check-app.mjs model.gguf`: drives the real window for about a minute
-  and records its network connections (Windows). Run it after touching the window, engine or Electron version
+- `npm run build`, then either or both at once (Windows, about a minute, separate settings folder):
+  - `node scripts/check-app.mjs model.gguf`: chat, security and network connections
+  - `node scripts/check-models.mjs model.gguf`: first run, model list, remembering, crash recovery
+  - Run them after touching the window, engine or Electron version
+- `node scripts/check-catalog.mjs`: checks the model list against Hugging Face. Run before every release

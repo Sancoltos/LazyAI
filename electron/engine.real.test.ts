@@ -1,11 +1,13 @@
 // @vitest-environment node
 // Runs the bundled engine. The main test needs a small model: LAZYAI_TEST_MODEL=path/to/small.gguf
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs'
+import { execFileSync } from 'node:child_process'
+import { closeSync, mkdtempSync, openSync, readSync, rmSync, writeFileSync } from 'node:fs'
 import { tmpdir } from 'node:os'
 import { join, resolve } from 'node:path'
 import { expect, it, vi } from 'vitest'
 import { streamReply } from './chat'
 import { Engine } from './engine'
+import { detectHardware } from './hardware'
 import { call } from './http'
 import type { ChatEvent } from './types'
 
@@ -64,4 +66,61 @@ it('reports a broken model and a missing engine', { timeout: 60_000 }, async () 
     expect(engine.status).toMatchObject({ state: 'failed' })
   }
   rmSync(dir, { recursive: true })
+})
+
+/** Kills only the engine started by this test, found by its port. */
+function crash(engine: Engine) {
+  const { port } = engine.endpoint!
+  const pid =
+    process.platform === 'win32'
+      ? execFileSync('powershell', ['-NoProfile', '-Command', `(Get-NetTCPConnection -LocalPort ${port} -State Listen).OwningProcess`], { encoding: 'utf8' })
+      : execFileSync('lsof', ['-ti', `tcp:${port}`, '-sTCP:LISTEN'], { encoding: 'utf8' })
+  process.kill(Number(pid.trim()), 'SIGKILL')
+}
+
+it.skipIf(!model)('restarts after a crash, but not over and over', { timeout: 120_000 }, async () => {
+  const seen: string[] = []
+  const engine = new Engine(resolve('engine'), (s) => seen.push(s.state === 'loading' && s.recovering ? 'recovering' : s.state))
+  await engine.load(model!)
+  await settled(engine)
+
+  // Crash in the middle of a reply: the reply ends with an error and the engine comes back.
+  const events: ChatEvent[] = []
+  await streamReply(engine.endpoint!, [{ role: 'user', content: 'Write a very long story.' }], false, new AbortController().signal, (e) => {
+    events.push(e)
+    if (events.length === 5) crash(engine)
+  })
+  expect(events.at(-1)).toEqual({ type: 'error', message: expect.stringContaining('stopped before') })
+  await vi.waitFor(() => expect(seen).toEqual(['loading', 'ready', 'recovering', 'ready']), { timeout: 60_000 })
+
+  crash(engine)
+  await vi.waitFor(() => expect(engine.status).toMatchObject({ state: 'failed', message: expect.stringContaining('keeps stopping') }), { timeout: 10_000 })
+
+  // Asking for it again starts afresh.
+  await engine.load(model!)
+  await settled(engine)
+  expect(engine.status.state).toBe('ready')
+  await engine.shutdown()
+})
+
+it.skipIf(!model)('recognises a download that was cut short', { timeout: 60_000 }, async () => {
+  const dir = mkdtempSync(join(tmpdir(), 'lazyai-test-'))
+  const part = Buffer.alloc(60_000_000)
+  const file = openSync(model!, 'r')
+  readSync(file, part, 0, part.length, 0)
+  closeSync(file)
+  writeFileSync(join(dir, 'part.gguf'), part)
+  const engine = new Engine(resolve('engine'))
+  await engine.load(join(dir, 'part.gguf'))
+  await settled(engine)
+  expect(engine.status).toMatchObject({ state: 'failed', message: expect.stringContaining('damaged or incomplete') })
+  rmSync(dir, { recursive: true })
+})
+
+it('describes this computer', { timeout: 30_000 }, async () => {
+  const hardware = await detectHardware(resolve('engine'))
+  console.log(hardware)
+  expect(hardware.ramMiB).toBeGreaterThan(1000)
+  expect(hardware.diskFreeMiB).toBeGreaterThan(0)
+  expect(await detectHardware('no-such-folder')).toMatchObject({ gpu: null, ramMiB: hardware.ramMiB })
 })

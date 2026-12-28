@@ -1,6 +1,6 @@
 import type { Bridge, EngineStatus } from '../../electron/types'
 
-export type { ChatEvent, ChatMessage, EngineStatus } from '../../electron/types'
+export type * from '../../electron/types'
 
 declare global {
   interface Window {
@@ -8,17 +8,16 @@ declare global {
   }
 }
 
-export const pickModel: Bridge['pickModel'] = () => window.lazyai.pickModel()
-export const stopGeneration: Bridge['stopGeneration'] = () => window.lazyai.stopGeneration()
-export const sendMessage: Bridge['sendMessage'] = (...args) => window.lazyai.sendMessage(...args)
+/** Everything the app can do outside this page. */
+export const bridge = () => window.lazyai
 
 export async function watchStatus(set: (s: EngineStatus) => void) {
   // Listen first, then ask, so a change in between isn't missed.
   let heard = false
-  window.lazyai.onEngineStatus((status) => {
+  bridge().onEngineStatus((status) => {
     heard = true
     set(status)
   })
-  const now = await window.lazyai.engineStatus()
+  const now = await bridge().engineStatus()
   if (!heard) set(now)
 }

@@ -2,10 +2,10 @@
 //   npm run build
 //   node scripts/check-app.mjs path/to/model.gguf [folder-for-screenshots]
 import { execFileSync, spawn } from 'node:child_process'
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from 'node:fs'
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync } from 'node:fs'
 import { tmpdir } from 'node:os'
-import { createRequire } from 'node:module'
 import { join, resolve } from 'node:path'
+import { check, connect, failures, IDLE, sleep, start } from './drive.mjs'
 
 const [model, shots = mkdtempSync(join(tmpdir(), 'lazyai-check-'))] = process.argv.slice(2)
 if (!model || !existsSync(model)) throw new Error('Usage: node scripts/check-app.mjs model.gguf [folder]')
@@ -13,20 +13,10 @@ mkdirSync(shots, { recursive: true })
 const PORT = 9333
 const SOAK = 25_000
 const netlog = join(shots, 'netlog.json')
-const sleep = (ms) => new Promise((r) => setTimeout(r, ms))
 const ps = (script) => execFileSync('powershell', ['-NoProfile', '-Command', script], { encoding: 'utf8' }).trim()
-let failed = 0
-const check = (name, ok, detail = '') => {
-  if (!ok) failed++
-  console.log(`${ok ? 'PASS' : 'FAIL'}  ${name}${detail ? `  (${detail})` : ''}`)
-}
-
-const electron = createRequire(import.meta.url)('electron')
-const app = spawn(electron, ['.', `--remote-debugging-port=${PORT}`, `--log-net-log=${netlog}`], {
-  env: { ...process.env, LAZYAI_MODEL: resolve(model) },
-  stdio: ['ignore', 'ignore', 'inherit'],
-})
-const started = Date.now()
+const data = mkdtempSync(join(tmpdir(), 'lazyai-data-'))
+const run = start({ port: PORT, data, model: resolve(model), args: [`--log-net-log=${netlog}`] })
+const { app, started } = run
 
 // Every process descended from the app, and every TCP connection any of them opens.
 // Windows reuses process numbers, so a child only counts if it started after its parent.
@@ -82,59 +72,8 @@ watcher.stdout.on('data', (d) => {
   }
 })
 
-let ws
-let nextId = 0
-const waiting = new Map()
-const cdp = (method, params = {}) =>
-  new Promise((ok, no) => {
-    const id = ++nextId
-    waiting.set(id, { ok, no })
-    ws.send(JSON.stringify({ id, method, params }))
-  })
-const js = async (expression) => {
-  const r = await cdp('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true })
-  if (r.exceptionDetails) throw new Error(r.exceptionDetails.exception?.description ?? r.exceptionDetails.text)
-  return r.result.value
-}
-const until = async (expression, ms = 60_000) => {
-  const end = Date.now() + ms
-  while (Date.now() < end) {
-    if (await js(expression)) return true
-    await sleep(50)
-  }
-  return false
-}
-const shot = async (name) => {
-  const { data } = await cdp('Page.captureScreenshot', { format: 'png' })
-  writeFileSync(join(shots, `${name}.png`), Buffer.from(data, 'base64'))
-}
-const say = async (text) => {
-  await js(`document.querySelector('textarea').focus()`)
-  await cdp('Input.insertText', { text })
-  await cdp('Input.dispatchKeyEvent', { type: 'keyDown', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
-  await cdp('Input.dispatchKeyEvent', { type: 'keyUp', key: 'Enter', code: 'Enter', windowsVirtualKeyCode: 13 })
-}
-const IDLE = `!!document.querySelector('.reply') && !document.querySelector('.reply[aria-busy=true]')`
-
 try {
-  let page
-  while (!page && app.exitCode === null && Date.now() - started < 30_000) {
-    page = await fetch(`http://127.0.0.1:${PORT}/json`).then((r) => r.json()).then((l) => l.find((t) => t.type === 'page')).catch(() => null)
-    if (!page) await sleep(200)
-  }
-  if (!page) throw new Error('The app window never appeared')
-  ws = new WebSocket(page.webSocketDebuggerUrl)
-  await new Promise((ok, no) => ((ws.onopen = ok), (ws.onerror = no)))
-  const violations = []
-  ws.onmessage = ({ data }) => {
-    const m = JSON.parse(data)
-    if (m.method === 'Log.entryAdded') violations.push(m.params.entry.text)
-    const w = waiting.get(m.id)
-    if (!w) return
-    waiting.delete(m.id)
-    m.error ? w.no(new Error(m.error.message)) : w.ok(m.result)
-  }
-  await cdp('Log.enable')
+  const { cdp, js, until, shot, say, errors: violations } = await connect(run, PORT, shots)
   console.log(`window open after ${Date.now() - started} ms`)
   const ready = await until(`!!document.querySelector('.dot.ready')`)
   check('model loads', ready, `${Date.now() - started} ms after launch`)
@@ -209,8 +148,8 @@ try {
   ps(`Stop-Process -Id ${app.pid} -Force -ErrorAction SilentlyContinue; exit 0`)
   await sleep(1500)
   watcher.kill()
-  const dir = resolve('engine').replaceAll("'", "''")
-  const left = ps(`@(Get-CimInstance Win32_Process -Filter "Name='llama-server.exe'" | Where-Object { $_.ExecutablePath -like '${dir}*' }).Count`)
+  const pids = [...new Set(engines.map((l) => l.split('|')[6]))]
+  const left = ps(`@(${pids.join(',') || 0} | Where-Object { (Get-Process -Id $_ -ErrorAction SilentlyContinue).Name -eq 'llama-server' }).Count`)
   check('engine dies with the app', left === '0', `${left} left`)
 
   const rows = [...seen].map((l) => l.split('|'))
@@ -230,4 +169,5 @@ try {
   for (const u of wanted) console.log(`   ${u}`)
   console.log(`screenshots in ${shots}`)
 }
-process.exit(failed ? 1 : 0)
+rmSync(data, { recursive: true, force: true, maxRetries: 5, retryDelay: 300 })
+process.exit(failures() ? 1 : 0)

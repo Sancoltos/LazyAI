@@ -3,7 +3,7 @@ import { call, readAll, type Endpoint } from './http'
 import type { ChatEvent, ChatMessage } from './types'
 
 const SYSTEM_PROMPT = 'You are a helpful, friendly assistant. Answer clearly and concisely.'
-const LOST = 'The connection to the engine was lost.'
+const LOST = 'The engine stopped before it could finish this reply.'
 
 /** Always ends by emitting exactly one `done` or `error`. */
 export async function streamReply(

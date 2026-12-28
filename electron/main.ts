@@ -1,20 +1,29 @@
 import { join } from 'node:path'
-import { app, dialog, ipcMain, Menu, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { app, dialog, ipcMain, Menu, shell, type BrowserWindow, type IpcMainInvokeEvent } from 'electron'
+import { CATALOG, pageFor } from './catalog'
 import { streamReply } from './chat'
 import { Engine } from './engine'
+import { checkModelFile } from './gguf'
+import { detectHardware } from './hardware'
+import { Library } from './library'
+import { suggest } from './suggest'
 import type { ChatEvent, ChatMessage } from './types'
 import { createWindow, isOwnPage, lockDownBrowser } from './window'
 
 app.setName('LazyAI')
+// Lets tests run beside a real copy without touching its settings.
+if (!app.isPackaged && process.env.LAZYAI_DATA) app.setPath('userData', process.env.LAZYAI_DATA)
 lockDownBrowser()
 
 let window: BrowserWindow | null = null
 /** Cancels the reply in progress. Replaced each time a new one starts. */
 let generation = new AbortController()
 
-const engine = new Engine(join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'engine'), (status) =>
-  window?.webContents.send('engine-status', status),
-)
+const engineDir = join(app.isPackaged ? process.resourcesPath : app.getAppPath(), 'engine')
+let gpu: Promise<number> | undefined
+const gpuMiB = () => (gpu ??= detectHardware(engineDir).then((h) => (h.gpu && !h.gpu.sharesRam ? h.gpu.memoryMiB : 0)))
+const engine = new Engine(engineDir, (status) => window?.webContents.send('engine-status', status), gpuMiB)
+const library = new Library(join(app.getPath('userData'), 'models.json'))
 
 /** Like ipcMain.handle, but only answers our own page. */
 function handle(channel: string, action: (event: IpcMainInvokeEvent, ...args: any[]) => unknown) {
@@ -31,17 +40,62 @@ function isMessages(value: unknown): value is ChatMessage[] {
   )
 }
 
+function load(path: string) {
+  generation.abort()
+  return engine.load(path)
+}
+
+function useModel(path: string) {
+  library.use(path)
+  return load(path)
+}
+
 // The file dialog runs here, so the interface can never ask for an arbitrary path.
-handle('pick-model', async () => {
-  if (!window) return
+handle('add-model', async () => {
+  if (!window) return { added: false }
   const { filePaths } = await dialog.showOpenDialog(window, {
     title: 'Choose a model',
+    defaultPath: app.getPath('downloads'),
     filters: [{ name: 'GGUF models', extensions: ['gguf'] }],
     properties: ['openFile', 'dontAddToRecent'],
   })
-  if (!filePaths[0]) return
-  generation.abort()
-  await engine.load(filePaths[0])
+  if (!filePaths[0]) return { added: false }
+  // Checked before it's remembered, so a wrong file never joins the list.
+  const problem = await checkModelFile(filePaths[0], await gpuMiB())
+  if (problem) return { added: false, problem }
+  await useModel(filePaths[0])
+  return { added: true }
+})
+
+handle('linked-models', () => library.list())
+
+handle('use-model', async (_, id: unknown) => {
+  const path = library.find(id)
+  if (path) await useModel(path)
+})
+
+handle('forget-model', async (_, id: unknown) => {
+  const path = library.find(id)
+  if (!path) return
+  const inUse = path === library.current
+  library.forget(path)
+  if (inUse) {
+    generation.abort()
+    await engine.shutdown()
+  }
+})
+
+handle('reload-model', async () => {
+  if (library.current) await load(library.current)
+})
+
+// Looked up afresh each time the list is shown, since disk space changes.
+handle('suggestions', async () => suggest(await detectHardware(engineDir)))
+
+// The only thing in the app that leads outside, and only ever to a page from our own list.
+handle('open-model-page', async (_, id: unknown) => {
+  const model = CATALOG.find((m) => m.id === id)
+  if (model) await shell.openExternal(pageFor(model))
 })
 
 handle('engine-status', () => engine.status)
@@ -83,10 +137,11 @@ if (!app.requestSingleInstanceLock()) {
         ? Menu.buildFromTemplate([{ role: 'appMenu' }, { role: 'editMenu' }, { role: 'windowMenu' }])
         : null,
     )
+    // Development shortcut so tests can skip the file dialog.
+    if (!app.isPackaged && process.env.LAZYAI_MODEL) library.use(process.env.LAZYAI_MODEL)
+    if (library.current) void load(library.current)
     open()
     app.on('activate', () => window ?? open())
-    // Development shortcut so tests can skip the file dialog.
-    if (!app.isPackaged && process.env.LAZYAI_MODEL) void engine.load(process.env.LAZYAI_MODEL)
   })
 
   app.on('window-all-closed', () => app.quit())

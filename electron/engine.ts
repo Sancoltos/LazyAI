@@ -8,11 +8,13 @@ import { checkModelFile } from './gguf'
 import { call, readAll, type Endpoint } from './http'
 import type { EngineStatus } from './types'
 
-/** Context window in tokens. Fixed for now; step 2 sizes it to the hardware. */
-const CONTEXT = 8192
+/** Context window in tokens. Doubling it from 8K costs these models only 100 to 500 MB. */
+const CONTEXT = 16384
 /** Prompt cache in RAM (MiB). The server's own default of 8 GB is far too much for a desktop. */
 const PROMPT_CACHE = 1024
 const LOG_LINES = 200
+/** A crash is recovered from once. Crashing again this soon means something is really wrong. */
+const CRASH_WINDOW = 60_000
 
 type Running = { child: ChildProcess; endpoint: Endpoint; stop: AbortController; exited: Promise<void> }
 
@@ -21,10 +23,13 @@ export class Engine {
   #running: Running | null = null
   /** Loads and stops run strictly one after another. */
   #queue: Promise<unknown> = Promise.resolve()
+  #lastCrash = -Infinity
 
   constructor(
     private dir: string,
     private onStatus: (status: EngineStatus) => void = () => {},
+    /** Memory on the graphics card, for judging whether a model can possibly fit. */
+    private gpuMiB: () => Promise<number> = async () => 0,
   ) {}
 
   /** The engine's address, once the model is ready. */
@@ -36,11 +41,26 @@ export class Engine {
   load(path: string): Promise<void> {
     return this.#enqueue(async () => {
       await this.#stop()
+      this.#lastCrash = -Infinity
       const model = basename(path)
       this.#set({ state: 'loading', model })
-      const problem = await checkModelFile(path)
-      if (problem) return this.#set({ state: 'failed', model, message: problem })
-      this.#start(path, model, { port: await freePort(), key: randomBytes(32).toString('hex') })
+      await this.#launch(path, model)
+    })
+  }
+
+  async #launch(path: string, model: string) {
+    const problem = await checkModelFile(path, await this.gpuMiB())
+    if (problem) return this.#set({ state: 'failed', model, message: problem })
+    this.#start(path, model, { port: await freePort(), key: randomBytes(32).toString('hex') })
+  }
+
+  /** Restarts after a crash, unless something else has been asked for in the meantime. */
+  #recover(path: string, model: string) {
+    this.#lastCrash = performance.now()
+    const status: EngineStatus = { state: 'loading', model, recovering: true }
+    this.#set(status)
+    void this.#enqueue(async () => {
+      if (this.status === status) await this.#launch(path, model)
     })
   }
 
@@ -111,6 +131,7 @@ export class Engine {
         stop.abort()
         this.#running = null
         if (wanted) this.#set({ state: 'none' })
+        else if (wasReady && performance.now() - this.#lastCrash > CRASH_WINDOW) this.#recover(path, model)
         else {
           const message = startError ? `The engine couldn’t be started (${startError.message}).` : explainExit(wasReady, log.join('\n'))
           this.#set({ state: 'failed', model, message })
@@ -174,7 +195,7 @@ export function explainExit(wasReady: boolean, log: string): string {
     return 'This version of LazyAI doesn’t support this type of model yet.'
   if (/corrupted or incomplete|not within the file bounds/i.test(log))
     return 'This model file is damaged or incomplete. Try downloading it again.'
-  if (wasReady) return 'The engine stopped unexpectedly. Load the model again to carry on.'
+  if (wasReady) return 'The engine keeps stopping unexpectedly. Try again, or choose a different model.'
   return 'This model couldn’t be loaded. The file may be damaged, or may not be a chat model.'
 }
 

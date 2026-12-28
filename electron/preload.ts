@@ -10,9 +10,15 @@ ipcRenderer.on('chat-event', (_, id: number, event: ChatEvent) => {
 })
 
 const bridge: Bridge = {
-  pickModel: () => ipcRenderer.invoke('pick-model'),
   engineStatus: () => ipcRenderer.invoke('engine-status'),
   onEngineStatus: (listener) => void ipcRenderer.on('engine-status', (_, status) => listener(status)),
+  linkedModels: () => ipcRenderer.invoke('linked-models'),
+  addModel: () => ipcRenderer.invoke('add-model'),
+  useModel: (id) => ipcRenderer.invoke('use-model', id),
+  forgetModel: (id) => ipcRenderer.invoke('forget-model', id),
+  reloadModel: () => ipcRenderer.invoke('reload-model'),
+  suggestions: () => ipcRenderer.invoke('suggestions'),
+  openModelPage: (id) => ipcRenderer.invoke('open-model-page', id),
   sendMessage: (messages, think, onEvent) => {
     const id = ++nextId
     listeners.set(id, onEvent)

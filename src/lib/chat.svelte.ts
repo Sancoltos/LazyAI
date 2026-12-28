@@ -1,4 +1,4 @@
-import { sendMessage, stopGeneration, type ChatEvent } from './api'
+import { bridge, type ChatEvent, type ChatMessage } from './api'
 import { MarkdownStream } from './markdown'
 
 export class UserMessage {
@@ -71,7 +71,7 @@ export class Chat {
 
   async send(text: string, think: boolean) {
     // Skip failed exchanges that have no answer: some models reject two user turns in a row.
-    const history: { role: 'user' | 'assistant'; content: string }[] = []
+    const history: ChatMessage[] = []
     for (const m of this.messages) {
       if (m.role === 'assistant' && !m.content) history.pop()
       else history.push({ role: m.role, content: m.content })
@@ -81,14 +81,22 @@ export class Chat {
     const reply = new Reply(this.onDraw)
     this.messages = [...this.messages, new UserMessage(text), reply]
     try {
-      await sendMessage(history, think, (e) => reply.handle(e))
+      await bridge().sendMessage(history, think, (e) => reply.handle(e))
     } catch (e) {
       reply.handle({ type: 'error', message: String(e) })
     }
   }
 
+  /** Asks the last question again in place of the reply that failed. */
+  retry(think: boolean) {
+    const [question, reply] = this.messages.slice(-2)
+    if (question?.role !== 'user' || reply?.role !== 'assistant' || reply.active) return
+    this.messages = this.messages.slice(0, -2)
+    return this.send(question.content, think)
+  }
+
   stop() {
-    if (this.busy) void stopGeneration()
+    if (this.busy) void bridge().stopGeneration()
   }
 
   clear() {

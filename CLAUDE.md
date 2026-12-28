@@ -39,7 +39,7 @@ dark mode.
 3. Saved chat history, encrypted from the start (SQLCipher, key in the OS keychain) (done).
    The user's own logo replaces the Electron icon (done)
 4. Memory across chats, with SQLite full-text search (done)
-5. Installers, licence notices (llama.cpp MIT, LLVM OpenMP), security check
+5. Windows installer, licence notices, security check (done). Mac and Linux installers are not built or tested
 
 ## How to work
 - Windows first, but keep the code portable to Mac and Linux.
@@ -109,8 +109,9 @@ dark mode.
 - Messages sent while memory is off, or before the feature existed, are never read for facts.
 - `warmUp` includes prompts of 2 and 8 tokens because each needs shaders that take 6 to 12 s to compile the
   first time (4B model, RTX 3060). To test with a cold shader cache, run a renamed copy of the engine.
-- For step 5: set Electron fuses (RunAsNode, NODE_OPTIONS and inspect off, ASAR integrity on), and ship
-  Electron's and Chromium's licence files.
+- The installer is made by electron-builder (settings in `package.json`): per user, unsigned, Electron fuses set.
+  Licences ship as `LICENSES.chromium.html`, `resources/engine/LICENSE-*` and `resources/LICENCES.txt`. A library
+  newly bundled into the app must be added to `scripts/licences.mjs`.
 
 ## Layout
 - `electron/`: main process (`main`, `window`, `engine`, `chat`, `http`, `gguf`, `hardware`,
@@ -131,4 +132,6 @@ dark mode.
   - `node scripts/check-history.mjs model.gguf`: saved chats, encryption on disk, crashes, a broken key
   - `node scripts/check-memory.mjs model.gguf`: learning, using, editing and forgetting facts
   - Run them after touching the window, engine or Electron version
+- `npm run installer`: makes `release/LazyAI-Setup-<version>.exe`. Then `node scripts/check-package.mjs model.gguf`
+  checks the packaged app
 - `node scripts/check-catalog.mjs`: checks the model list against Hugging Face. Run before every release
